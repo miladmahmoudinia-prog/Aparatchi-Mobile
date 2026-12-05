@@ -4,6 +4,8 @@ import { CATALOG, VERIFIED_IRANIAN_SCHEDULE } from './data';
 import bundledBootstrapJson from './catalogBootstrap.json';
 import {
   CONTENT_REPOSITORY_BASES,
+  CONTENT_REPOSITORY_CDN_SHA_BASE_TEMPLATE,
+  CONTENT_REPOSITORY_HEAD_SHA_URL,
   REMOTE_CONTENT_BOOTSTRAP_URL,
   REMOTE_CONTENT_DETAIL_BASE_URL,
   REMOTE_CONTENT_INDEX_URL,
@@ -71,6 +73,7 @@ type RemoteCacheMetadata = {
 
 type RemoteCatalogManifest = {
   revision: string;
+  commitSha?: string;
   clientRevision?: string;
   catalogVersion?: string;
   catalogUpdatedAt?: string;
@@ -90,6 +93,9 @@ let memoryLiveDelta: unknown = null;
 let memoizedLocalPayload: CatalogPayload | null = null;
 let cacheMetadataLoaded = false;
 let cacheMetadata: RemoteCacheMetadata = {};
+let pinnedRepositorySha = '';
+let pinnedRepositoryShaAt = 0;
+let pinnedRepositoryShaEtag = '';
 const detailMemoryCache = new Map<string, CatalogItem>();
 const detailRequestCache = new Map<string, Promise<CatalogItem | null>>();
 
@@ -129,7 +135,70 @@ const REMOTE_ASSET_BASE = (() => {
   }
 })();
 
-const remoteRepositoryUrlCandidates = (value: string) => {
+const pinnedCdnUrlFor = (value: string, commitSha = pinnedRepositorySha) => {
+  const cleanSha = asString(commitSha).toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(cleanSha)) return '';
+  const url = asString(value);
+  if (!url) return '';
+
+  let relative = '';
+  for (const base of CONTENT_REPOSITORY_BASES) {
+    if (url.startsWith(base)) {
+      relative = url.slice(base.length);
+      break;
+    }
+  }
+  if (!relative) return '';
+
+  const pinnedBase = CONTENT_REPOSITORY_CDN_SHA_BASE_TEMPLATE.replace('{sha}', cleanSha);
+  try {
+    return new URL(relative, pinnedBase).toString();
+  } catch {
+    return `${pinnedBase}${relative}`;
+  }
+};
+
+const fetchLatestRepositoryCommitSha = async (): Promise<string | null> => {
+  const shaUrl = asString(CONTENT_REPOSITORY_HEAD_SHA_URL);
+  if (!shaUrl) return null;
+  if (pinnedRepositorySha && Date.now() - pinnedRepositoryShaAt < 15_000) {
+    return pinnedRepositorySha;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github.sha',
+      'Cache-Control': 'no-cache',
+    };
+    if (pinnedRepositoryShaEtag && pinnedRepositorySha) {
+      headers['If-None-Match'] = pinnedRepositoryShaEtag;
+    }
+    const response = await fetch(shaUrl, {
+      headers,
+      signal: controller.signal,
+    });
+    if (response.status === 304 && pinnedRepositorySha) {
+      pinnedRepositoryShaAt = Date.now();
+      return pinnedRepositorySha;
+    }
+    if (!response.ok) return null;
+    const sha = (await response.text()).trim().toLowerCase();
+    if (!/^[a-f0-9]{40}$/.test(sha)) return null;
+    pinnedRepositorySha = sha;
+    pinnedRepositoryShaAt = Date.now();
+    const etag = response.headers?.get?.('etag');
+    if (etag) pinnedRepositoryShaEtag = etag;
+    return sha;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const remoteRepositoryUrlCandidates = (value: string, commitSha = pinnedRepositorySha) => {
   const url = asString(value);
   if (!url) return [] as string[];
 
@@ -142,13 +211,19 @@ const remoteRepositoryUrlCandidates = (value: string) => {
   }
   if (!relative) return [url];
 
-  return [...new Set(CONTENT_REPOSITORY_BASES.map((base) => {
+  const pinnedUrl = pinnedCdnUrlFor(url, commitSha);
+  const baseUrls = CONTENT_REPOSITORY_BASES.map((base) => {
     try {
       return new URL(relative, base).toString();
     } catch {
       return `${base}${relative}`;
     }
-  }))];
+  });
+  return [...new Set([
+    baseUrls[0],
+    ...(pinnedUrl ? [pinnedUrl] : []),
+    ...baseUrls.slice(1),
+  ].filter(Boolean))];
 };
 
 const resolveCatalogAsset = (value: unknown) => {
@@ -1776,7 +1851,7 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
   const manifestPromise = verifiedManifest ? Promise.resolve(verifiedManifest) : fetchRemoteManifest(true).catch(() => null);
   const currentBootstrap = memoryBootstrapContent || normalizedLocalPayload();
 
-  const candidates = remoteRepositoryUrlCandidates(remoteUrl);
+  const candidates = remoteRepositoryUrlCandidates(remoteUrl, verifiedManifest?.commitSha);
   if (!candidates.length) return null;
   const revisionToken = String(Date.now());
   const controllers = candidates.map(() => new AbortController());
@@ -2034,11 +2109,40 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
     });
   };
 
+  const fetchPinnedCdnManifest = async (): Promise<RemoteCatalogManifest | null> => {
+    if (typeof fetchLatestRepositoryCommitSha !== 'function' || typeof pinnedCdnUrlFor !== 'function') {
+      return null;
+    }
+    const sha = await fetchLatestRepositoryCommitSha();
+    if (!sha) return null;
+    const pinnedUrl = pinnedCdnUrlFor(manifestUrl, sha);
+    if (!pinnedUrl) return null;
+    const pinned = await fetchManifestCandidate(pinnedUrl);
+    return pinned ? { ...pinned, commitSha: sha } : null;
+  };
+
   // Start source truth and CDN at the same instant. Give Raw only a short
   // truth window; a stale CDN manifest must never beat a healthy Raw response.
   const rawPromise = firstValidManifest(rawCandidates);
-  // A mirror can transport a known revision, not certify that GitHub is unchanged.
-  if (sourceOnly) return rawPromise;
+  // A mutable @main mirror can transport a known revision, not certify that
+  // GitHub is unchanged. However, a commit-SHA-pinned CDN URL (@<40-char SHA>
+  // resolved from GitHub API) is cryptographically immutable source truth and
+  // keeps auto-sync working when raw.githubusercontent.com is throttled/blocked.
+  if (sourceOnly) {
+    const rawFast = await Promise.race([
+      rawPromise,
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 1500)),
+    ]);
+    if (rawFast && rawFast !== 'timeout') return rawFast;
+    const pinnedPromise = fetchPinnedCdnManifest();
+    if (rawFast === null) return pinnedPromise;
+    const winner = await Promise.race([
+      rawPromise.then((value) => ({ source: 'raw' as const, value })),
+      pinnedPromise.then((value) => ({ source: 'pinned' as const, value })),
+    ]);
+    if (winner.value) return winner.value;
+    return winner.source === 'raw' ? await pinnedPromise : await rawPromise;
+  }
   const mirrorPromise = firstValidManifest(mirrorCandidates);
   const rawPreferred = await Promise.race([
     rawPromise,
@@ -2080,9 +2184,6 @@ export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<
   const remoteUrl = REMOTE_CONTENT_LIVE_URL.trim();
   if (!remoteUrl || !base.items.length) return null;
 
-  const candidates = remoteRepositoryUrlCandidates(remoteUrl);
-  if (!candidates.length) return null;
-
   // Check the tiny manifest before opening either catalog-live connection.
   // While the hourly Content action is rebuilding files, the published manifest
   // still describes the current on-device revision; downloading/parsing the
@@ -2096,6 +2197,9 @@ export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<
   ) {
     return { ...base, source: 'remote' };
   }
+
+  const candidates = remoteRepositoryUrlCandidates(remoteUrl, manifest.commitSha);
+  if (!candidates.length) return null;
 
   const controllers = candidates.map(() => new AbortController());
   const revisionToken = String(Date.now());

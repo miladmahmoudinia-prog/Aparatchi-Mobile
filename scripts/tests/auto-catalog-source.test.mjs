@@ -30,6 +30,38 @@ test('a stale CDN cannot win an automatic check when Raw fails',async()=>{
   fetch:async url=>{called.push(url);return url.startsWith(urls[0])?{ok:false}:{ok:true,json:async()=>({revision:'stale'})};}});
  assert.equal(await fetchManifest(true),null);assert.equal(called.length,1);assert.ok(called[0].startsWith(urls[0]));
 });
+test('commit-SHA pinned CDN certifies source truth when Raw fails',async()=>{
+ const sha='0123456789abcdef0123456789abcdef01234567';
+ const rawUrl='https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/catalog-manifest.json';
+ const pinnedUrl=`https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@${sha}/catalog-manifest.json`;
+ const called=[];
+ const fetchManifest=vm.runInNewContext(extract(service,'const fetchRemoteManifest =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+  REMOTE_CONTENT_MANIFEST_URL:rawUrl,
+  remoteRepositoryUrlCandidates:()=>[rawUrl,'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/catalog-manifest.json'],
+  fetchLatestRepositoryCommitSha:async()=>sha,
+  pinnedCdnUrlFor:()=>pinnedUrl,
+  asString:(v,f='')=>typeof v==='string'||typeof v==='number'?String(v).trim():f,
+  asNumber:(v,f=0)=>Number.isFinite(Number(v))?Number(v):f,
+  cacheMetadata:{},
+  AbortController,setTimeout,clearTimeout,
+  fetch:async url=>{
+   called.push(url);
+   if(url.startsWith(rawUrl)) return {ok:false};
+   if(url.startsWith(pinnedUrl)) return {ok:true,json:async()=>({revision:'r-new',clientRevision:'cr-new',catalogUpdatedAt:'2026-12-06T00:00:00Z'})};
+   return {ok:true,json:async()=>({revision:'stale'})};
+  }});
+ const result=await fetchManifest(true);
+ assert.equal(result?.revision,'r-new');
+ assert.equal(result?.clientRevision,'cr-new');
+ assert.equal(result?.commitSha,sha);
+ assert.ok(called.some(u=>u.startsWith(pinnedUrl)));
+ assert.ok(!called.some(u=>u.includes('@main/')));
+});
+test('manual catalog refresh test button is removed and RECEIVE_BOOT_COMPLETED is enabled',()=>{
+ assert.ok(!app.includes('بررسی تغییرات کاتالوگ'));
+ const appJson=JSON.parse(read('app.json'));
+ assert.ok(appJson.expo.android.permissions.includes('android.permission.RECEIVE_BOOT_COMPLETED'));
+});
 test('reconnect wakes sync once, with no duplicate from an old startup sample or after disposal',async()=>{
  let listener,seed,removed=false,runs=0;
  const watch=vm.runInNewContext(extract(app,'const watchCatalogReconnect','const isNetworkFailure')+';watchCatalogReconnect',{

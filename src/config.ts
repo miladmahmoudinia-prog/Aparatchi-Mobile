@@ -9,6 +9,17 @@ export const CONTENT_REPOSITORY_BASES = [
 ] as const;
 
 /**
+ * آدرس سبک GitHub API برای دریافت SHA آخرین کامیت شاخهٔ main (۴۰ بایت، بدون کش).
+ * وقتی GitHub Raw روی اینترنت ایران کند یا مختل باشد، اپ با همین SHA فایل‌ها را
+ * از مسیر تغییرناپذیر jsDelivr (@<SHA>) بدون هیچ تأخیر کش دریافت می‌کند.
+ */
+export const CONTENT_REPOSITORY_HEAD_SHA_URL =
+  'https://api.github.com/repos/miladmahmoudinia-prog/Aparatchi-Content/commits/main';
+
+export const CONTENT_REPOSITORY_CDN_SHA_BASE_TEMPLATE =
+  'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@{sha}/';
+
+/**
  * فهرست سبک آپاراتچی برای صفحهٔ اصلی، جستجو و دسته‌بندی‌ها.
  * این فایل عمداً بدون لینک‌های دانلود کامل ساخته می‌شود تا
  * افزایش آرشیو باعث هنگ‌کردن رابط کاربری نشود.

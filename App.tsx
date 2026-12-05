@@ -79,7 +79,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.46';
+const APP_DISPLAY_VERSION = '0.16.47';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -7800,7 +7800,7 @@ function VpnBlockModal({
   );
 }
 
-function SideMenuModal({ visible, catalog, updatedAt, refreshStatus, onRefresh, onClose, onBrowse, onCategories, onHome }: { catalog: CatalogItem[]; updatedAt: string; refreshStatus: string; onRefresh: () => void; visible: boolean; onClose: () => void; onBrowse: (filter: SearchFilter) => void; onCategories: () => void; onHome: () => void }) {
+function SideMenuModal({ visible, catalog, updatedAt, onClose, onBrowse, onCategories, onHome }: { catalog: CatalogItem[]; updatedAt: string; visible: boolean; onClose: () => void; onBrowse: (filter: SearchFilter) => void; onCategories: () => void; onHome: () => void }) {
   type MenuEntry = {
     key: string;
     title: string;
@@ -7936,9 +7936,7 @@ function SideMenuModal({ visible, catalog, updatedAt, refreshStatus, onRefresh, 
             {stats && <View style={styles.sideMenuChildren}>
               {stats.map(([label, count]) => <Text key={label} style={styles.sideMenuLeafText}>{label}: {count.toLocaleString('fa-IR')}</Text>)}
               <Text style={styles.sideMenuVersionText}>زمان کاتالوگ (به وقت ایران): {Number.isFinite(Date.parse(updatedAt)) ? new Date(updatedAt).toLocaleString('fa-IR-u-ca-persian-nu-arabext', { timeZone: 'Asia/Tehran', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : 'نامشخص'}</Text>
-              <Pressable accessibilityRole="button" style={styles.sideMenuItem} onPress={onRefresh}><Ionicons name="refresh" color={COLORS.gold} size={19} /><Text style={styles.sideMenuItemText}>بررسی تغییرات کاتالوگ</Text></Pressable>
               <Text style={styles.sideMenuVersionText}>همگام‌سازی پس‌زمینه: {backgroundStatus || 'در حال بررسی…'}</Text>
-              {!!refreshStatus && <Text accessibilityLiveRegion="polite" style={styles.sideMenuLeafText}>{refreshStatus}</Text>}
             </View>}
             {entries.map((entry) => {
               if (!entry.children?.length) return renderLeaf(entry, 1);
@@ -8126,8 +8124,6 @@ function AppContent() {
   const [contentReady, setContentReady] = useState(() => content.items.length > 0);
   const [contentResolved, setContentResolved] = useState(() => content.items.length > 0);
   const [contentLoading, setContentLoading] = useState(false);
-  const [refreshStatus, setRefreshStatus] = useState('');
-  const manualCheckRef = useRef(false);
   const [contentOffline, setContentOffline] = useState(false);
   const [startupVisible, setStartupVisible] = useState(() => content.items.length === 0);
   const [homeScrollTopSignal, setHomeScrollTopSignal] = useState(0);
@@ -8353,10 +8349,6 @@ function AppContent() {
       nextAutoCheckRef.current = Date.now() + (remoteAccepted ? 30_000 : retryDelayRef.current);
       retryDelayRef.current = remoteAccepted ? 15_000 : Math.min(120_000, retryDelayRef.current * 2);
       contentLoadInFlightRef.current = false;
-      if (manualCheckRef.current) {
-        manualCheckRef.current = false;
-        setRefreshStatus(!remoteAccepted ? 'به‌روز بودن کاتالوگ تأیید نشد. برای بررسی دوباره تلاش کنید.' : beforeRevision === contentRevisionRef.current ? 'تغییر تازه‌ای دریافت نشد.' : 'کاتالوگ به‌روز شد.');
-      }
       if (showRefreshIndicator) setContentLoading(false);
       if (pendingResumeRefreshRef.current) {
         pendingResumeRefreshRef.current = false;
@@ -9556,11 +9548,7 @@ function AppContent() {
         onContinue={() => setVpnWarningVisible(false)}
       />
       <SideMenuModal
-        catalog={content.items} updatedAt={content.updatedAt} refreshStatus={refreshStatus} onRefresh={() => {
-          manualCheckRef.current = true;
-          setRefreshStatus('در حال بررسی کاتالوگ…');
-          if (!contentLoadInFlightRef.current) void reloadContent(true);
-        }}
+        catalog={content.items} updatedAt={content.updatedAt}
         visible={menuOpen}
         onClose={() => setMenuOpen(false)}
         onBrowse={openCatalogFilter}
