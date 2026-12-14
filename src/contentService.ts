@@ -1809,7 +1809,7 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
 
     candidates.forEach((candidate, index) => {
       const controller = controllers[index];
-      const timeout = setTimeout(() => controller.abort(), 8000);
+      const timeout = setTimeout(() => controller.abort(), 25000);
       const separator = candidate.includes('?') ? '&' : '?';
 
       void (async () => {
@@ -1858,7 +1858,7 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          void writeCachedBootstrapPayload(rawBootstrapText, parsed);
+          await writeCachedBootstrapPayload(rawBootstrapText, parsed);
           if (manifest?.bootstrapRevision) {
             cacheMetadata = {
               ...cacheMetadata,
@@ -1866,7 +1866,7 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
               ...(manifest.clientRevision ? { bootstrapClientRevision: manifest.clientRevision } : {}),
               ...(manifest.bootstrapItemCount ? { bootstrapItemCount: manifest.bootstrapItemCount } : {}),
             };
-            void writeCacheMetadata(cacheMetadata);
+            await writeCacheMetadata(cacheMetadata);
           }
           resolve({ ...parsed, source: 'remote' });
         } catch {
@@ -2114,7 +2114,7 @@ export async function loadLiveContent(base: LoadedContent): Promise<LoadedConten
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          void writeCachedLiveDelta(rawText, live);
+          await writeCachedLiveDelta(rawText, live);
           resolve({ ...merged, source: 'remote' });
         } catch {
           // Another mirror may still have the manifest-matching live revision.

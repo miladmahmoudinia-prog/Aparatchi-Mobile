@@ -3,10 +3,11 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
-import { getBundledContent, loadCachedLiveContent, loadLiveContent } from './contentService';
+import { getBundledContent, loadCachedBootstrapContent, loadCachedLiveContent, loadBootstrapContent, loadLiveContent } from './contentService';
 import { CatalogItem } from './types';
 
-const EPISODE_ALERT_TASK = 'aparatchi-episode-alert-check-v1';
+const LEGACY_EPISODE_ALERT_TASK = 'aparatchi-episode-alert-check-v1';
+const EPISODE_ALERT_TASK = 'aparatchi-catalog-refresh-v2';
 const EPISODE_ALERT_CHANNEL = 'episode-updates';
 const EPISODE_ALERT_FILE = `${FileSystem.documentDirectory}aparatchi-episode-alerts.json`;
 
@@ -174,21 +175,15 @@ const registerBackgroundCheck = async () => {
     const registered = await TaskManager.isTaskRegisteredAsync(EPISODE_ALERT_TASK);
     if (!registered) {
       await BackgroundTask.registerTaskAsync(EPISODE_ALERT_TASK, {
-        minimumInterval: 360,
+        minimumInterval: 30,
       });
+    }
+    if (await TaskManager.isTaskRegisteredAsync(LEGACY_EPISODE_ALERT_TASK)) {
+      await BackgroundTask.unregisterTaskAsync(LEGACY_EPISODE_ALERT_TASK);
     }
     return true;
   } catch {
     return false;
-  }
-};
-
-const unregisterBackgroundCheck = async () => {
-  try {
-    const registered = await TaskManager.isTaskRegisteredAsync(EPISODE_ALERT_TASK);
-    if (registered) await BackgroundTask.unregisterTaskAsync(EPISODE_ALERT_TASK);
-  } catch {
-    // Registration support differs between Expo Go, debug builds, and release builds.
   }
 };
 
@@ -262,7 +257,6 @@ export async function setSeriesEpisodeAlert(
     const snapshots = { ...state.snapshots };
     delete snapshots[seriesId];
     const nextState = await saveEpisodeAlertState({ subscribedSeriesIds, snapshots });
-    if (!subscribedSeriesIds.length) await unregisterBackgroundCheck();
     return { enabled: false, permissionGranted: true, state: nextState };
   }
 
@@ -286,9 +280,8 @@ export async function initializeEpisodeAlertSystem() {
   try {
     await prepareAndroidChannel();
     const state = await loadEpisodeAlertState();
-    if (state.subscribedSeriesIds.length && await notificationPermissionGranted()) {
-      await registerBackgroundCheck();
-    }
+    // Catalog refresh is independent of notification subscriptions/permission.
+    await registerBackgroundCheck();
     return state;
   } catch {
     return EMPTY_STATE;
@@ -299,11 +292,12 @@ if (!TaskManager.isTaskDefined(EPISODE_ALERT_TASK)) {
   TaskManager.defineTask(EPISODE_ALERT_TASK, async () => {
     try {
       const bundled = getBundledContent();
-      const cached = await loadCachedLiveContent(bundled);
-      const content = await loadLiveContent(cached || bundled);
-      if (content?.source === 'remote') {
-        await syncEpisodeAlerts(content.items, true);
-      }
+      const base = (await loadCachedBootstrapContent()) || bundled;
+      const cached = await loadCachedLiveContent(base);
+      // A rotated live baseline must fall back to the full bootstrap, just as foreground does.
+      const content = (await loadLiveContent(cached || base)) || (await loadBootstrapContent());
+      if (content?.source !== 'remote') return BackgroundTask.BackgroundTaskResult.Failed;
+      await syncEpisodeAlerts(content.items, true);
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
       return BackgroundTask.BackgroundTaskResult.Failed;

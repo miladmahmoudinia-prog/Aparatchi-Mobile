@@ -232,8 +232,8 @@ const personImageCandidates = (value?: string) => {
   const isUpera = /^https?:\/\/thumb\.upera\.tv\//i.test(image);
 
   if (isTmdb) {
-    candidates.push(`https://wsrv.nl/?url=${encodeURIComponent(sourceWithoutProtocol)}&w=190&output=webp`);
     candidates.push(image.replace(/\/t\/p\/(?:original|w\d+)\//i, '/t/p/w185/'));
+    candidates.push(`https://wsrv.nl/?url=${encodeURIComponent(sourceWithoutProtocol)}&w=190&output=webp`);
     candidates.push(image);
   } else if (isUpera) {
     candidates.push(image);
@@ -6182,9 +6182,8 @@ function DetailModal({
     if (!visible || !item?.people?.length) return;
     const urls = item.people
       .slice(0, 8)
-      .flatMap((person) => personImageCandidates(person.image))
-      .filter((url): url is string => Boolean(isSafeHttpUrl(url)))
-      .slice(0, 12);
+      .map((person) => personImageCandidates(person.image)[0])
+      .filter((url): url is string => Boolean(isSafeHttpUrl(url)));
     if (urls.length) void Image.prefetch(urls).catch(() => undefined);
   }, [item?.id, item?.people, visible]);
   if (!item) return null;
@@ -8120,7 +8119,7 @@ function AppContent() {
     const applyContent = (nextContent: LoadedContent) => {
       const incomingRevision = loadedContentRevision(nextContent);
       if (incomingRevision === contentRevisionRef.current && contentRef.current.items.length) {
-        lastContentLoadRef.current = Date.now();
+        if (nextContent.source === 'remote') lastContentLoadRef.current = Date.now();
         setContentReady(true);
         setContentResolved(true);
         return true;
@@ -8135,7 +8134,7 @@ function AppContent() {
       // "catalog is empty" screen. Only later background refreshes are non-urgent.
       if (!hadVisibleCatalog) setContent(visibleContent);
       else commitCatalogWhenIdle(() => startTransition(() => setContent(visibleContent)));
-      lastContentLoadRef.current = Date.now();
+      if (nextContent.source === 'remote') lastContentLoadRef.current = Date.now();
       setContentReady(true);
       setContentResolved(true);
       if (visibleContent.source === 'remote') {
@@ -8313,7 +8312,7 @@ function AppContent() {
     });
     const catalogRefreshTimer = setInterval(() => {
       if (AppState.currentState === 'active') reloadContentWhenIdle();
-    }, 10 * 60 * 1000);
+    }, 5 * 60 * 1000);
 
     return () => {
       pendingIdleRefresh?.cancel();
