@@ -79,7 +79,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.47';
+const APP_DISPLAY_VERSION = '0.16.48';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -254,8 +254,8 @@ const personImageCandidates = (value?: string) => {
   const isUpera = /^https?:\/\/thumb\.upera\.tv\//i.test(image);
 
   if (isTmdb) {
-    candidates.push(`https://wsrv.nl/?url=${encodeURIComponent(sourceWithoutProtocol)}&w=190&output=webp`);
     candidates.push(image.replace(/\/t\/p\/(?:original|w\d+)\//i, '/t/p/w185/'));
+    candidates.push(`https://wsrv.nl/?url=${encodeURIComponent(sourceWithoutProtocol)}&w=190&output=webp`);
     candidates.push(image);
   } else if (isUpera) {
     candidates.push(image);
@@ -6263,9 +6263,8 @@ function DetailModal({
     if (!visible || !item?.people?.length) return;
     const urls = item.people
       .slice(0, 8)
-      .flatMap((person) => personImageCandidates(person.image))
-      .filter((url): url is string => Boolean(isSafeHttpUrl(url)))
-      .slice(0, 12);
+      .map((person) => personImageCandidates(person.image)[0])
+      .filter((url): url is string => Boolean(isSafeHttpUrl(url)));
     if (urls.length) void Image.prefetch(urls).catch(() => undefined);
   }, [item?.id, item?.people, visible]);
   if (!item) return null;
@@ -8467,7 +8466,9 @@ function AppContent() {
 
 
   const showDetail = useCallback((nextItem: CatalogItem) => {
-    setSelectedItem(nextItem);
+    // Paint matching local cast/overview immediately, without awaiting network or loading the full index.
+    const preview = getCatalogItemPreview(nextItem);
+    setSelectedItem(preview);
     void loadCatalogItemDetail(nextItem).catch(() => undefined);
   }, []);
 

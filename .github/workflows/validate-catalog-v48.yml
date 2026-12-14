@@ -1,0 +1,22 @@
+name: Validate mobile catalog and cast fix
+on:
+  push:
+    branches: ['fix/catalog-freshness-01648']
+  pull_request:
+    paths: ['App.tsx','src/**','scripts/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --include=dev
+      - run: npm run typecheck
+      - run: node --test scripts/tests/cast-first-paint-v48.test.mjs scripts/tests/background-catalog-v44.test.mjs scripts/tests/auto-catalog-source.test.mjs scripts/tests/catalog-cache-recovery.test.mjs

@@ -3,7 +3,15 @@
  * GitHub Raw اولویت دارد تا تغییرات جدید کاتالوگ و جزئیات بدون تأخیر cache
  * به اپ برسند. jsDelivr فقط مسیر پشتیبان برای اختلال یا کندی GitHub Raw است.
  */
+// Only an HTTPS public, read-only client catalog endpoint belongs in this app.
+// This setting is public, never a GitHub access token.
+const configuredBase = (process.env.EXPO_PUBLIC_CATALOG_BASE_URL || '').trim();
+const publicBase = /^https:\/\//i.test(configuredBase)
+  ? configuredBase.replace(/\/+$/, '') + '/'
+  : 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/';
+
 export const CONTENT_REPOSITORY_BASES = [
+  publicBase,
   'https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/',
   'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/',
 ] as const;

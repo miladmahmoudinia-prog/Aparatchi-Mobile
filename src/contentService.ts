@@ -229,7 +229,13 @@ const remoteRepositoryUrlCandidates = (value: string, commitSha = pinnedReposito
 const resolveCatalogAsset = (value: unknown) => {
   const raw = asString(value).trim();
   if (!raw) return '';
-  if (/^https?:\/\//i.test(raw)) return raw.replace(/^http:\/\//i, 'https://');
+  if (/^https?:\/\//i.test(raw)) {
+    // Existing generated artwork may reference the original private GitHub paths.
+    for (const base of CONTENT_REPOSITORY_BASES) {
+      if (raw.startsWith(base + 'assets/')) return new URL(raw.slice(base.length), REMOTE_ASSET_BASE).toString();
+    }
+    return raw.replace(/^http:\/\//i, 'https://');
+  }
   if (/^\/\//.test(raw)) return `https:${raw}`;
   if (/^(?:\.\/)?assets\//i.test(raw) && REMOTE_ASSET_BASE) {
     try {
@@ -2017,8 +2023,9 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
 
   const manifestCandidates = remoteRepositoryUrlCandidates(manifestUrl);
   if (!manifestCandidates.length) return null;
-  const rawCandidates = manifestCandidates.filter((candidate) => /raw\.githubusercontent\.com/i.test(candidate));
-  const mirrorCandidates = manifestCandidates.filter((candidate) => !/raw\.githubusercontent\.com/i.test(candidate));
+  // The configured publication endpoint is authoritative; mutable legacy CDN mirrors are not.
+  const rawCandidates = manifestCandidates.filter((candidate) => candidate === manifestUrl || /raw\.githubusercontent\.com/i.test(candidate));
+  const mirrorCandidates = manifestCandidates.filter((candidate) => !rawCandidates.includes(candidate));
 
   const fetchManifestCandidate = async (candidate: string): Promise<RemoteCatalogManifest | null> => {
     const separator = candidate.includes('?') ? '&' : '?';

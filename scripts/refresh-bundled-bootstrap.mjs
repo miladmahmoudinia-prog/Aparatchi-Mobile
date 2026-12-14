@@ -2,7 +2,10 @@ import fs from 'node:fs/promises';
 import { buildDetailPreviews } from './build-detail-previews.mjs';
 
 const outputPath = new URL('../src/catalogBootstrap.json', import.meta.url);
+const configuredBase = (process.env.EXPO_PUBLIC_CATALOG_BASE_URL || '').trim();
+const publicBase = /^https:\/\//i.test(configuredBase) ? configuredBase.replace(/\/+$/, '') + '/' : 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/';
 const repositoryBases = [
+  publicBase,
   'https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/',
   'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/',
 ];
