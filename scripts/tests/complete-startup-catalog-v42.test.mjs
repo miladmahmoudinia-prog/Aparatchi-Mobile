@@ -38,7 +38,7 @@ test('startup, resume and manual refresh use live delta before complete-bootstra
   assert.ok(reload.includes('await refreshRestoredCatalog(contentRef.current)'));
   const shared = service.slice(service.indexOf('export function prepareLiveContent'), service.indexOf('export async function loadLiveContent'));
   assert.ok(shared.includes('(await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified)'));
-  assert.ok(!reload.includes('loadContent('));
+  assert.doesNotMatch(reload, /\bloadContent\s*\(/);
 });
 
 test('home keeps legitimate cross-shelf and free/operator editions', () => {
