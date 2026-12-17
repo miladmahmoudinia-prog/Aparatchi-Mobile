@@ -2,13 +2,15 @@ import fs from 'node:fs/promises';
 import { buildDetailPreviews } from './build-detail-previews.mjs';
 
 const outputPath = new URL('../src/catalogBootstrap.json', import.meta.url);
+const configuredBase = (process.env.EXPO_PUBLIC_CATALOG_BASE_URL || '').trim();
+const publicBase = /^https:\/\//i.test(configuredBase) ? configuredBase.replace(/\/+$/, '') + '/' : 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/';
 const repositoryBases = [
   'https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/',
+  publicBase,
   'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/',
 ];
 
-const fetchCurrent = async (fileName) => {
-  for (const base of repositoryBases) {
+const fetchCurrent = async (base, fileName) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20_000);
     try {
@@ -23,7 +25,6 @@ const fetchCurrent = async (fileName) => {
     } finally {
       clearTimeout(timeout);
     }
-  }
   return '';
 };
 
@@ -78,14 +79,24 @@ const compactForApkStartup = (value) => ({
   }),
 });
 
-const [manifestRaw, freshRaw] = await Promise.all([
-  fetchCurrent('catalog-manifest.json'),
-  fetchCurrent('catalog-bootstrap.json'),
-]);
+// Never combine a manifest from one server with a bootstrap from another.
+let verifiedCatalog = null;
+for (const base of [...new Set(repositoryBases)]) {
+  try {
+    const manifestRaw = await fetchCurrent(base, 'catalog-manifest.json');
+    if (!manifestRaw) continue;
+    const manifest = parseManifest(manifestRaw);
+    const freshRaw = await fetchCurrent(base, 'catalog-bootstrap.json');
+    if (!freshRaw) continue;
+    verifiedCatalog = validate(freshRaw, manifest);
+    break;
+  } catch (error) {
+    console.warn('Startup catalog revision check failed:', base, error?.message || error);
+  }
+}
 
-if (manifestRaw && freshRaw) {
-  const manifest = parseManifest(manifestRaw);
-  const value = validate(freshRaw, manifest);
+if (verifiedCatalog) {
+  const value = verifiedCatalog;
   await buildDetailPreviews(value);
   const compact = compactForApkStartup(value);
   const serialized = `${JSON.stringify(compact)}\n`;

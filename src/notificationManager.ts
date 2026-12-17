@@ -3,10 +3,12 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { Platform } from 'react-native';
-import { getBundledContent, loadCachedLiveContent, loadLiveContent } from './contentService';
+import { readStartupSnapshot } from './startupSnapshot';
+import { getBundledContent, loadCachedBootstrapContent, loadCachedLiveContent, prepareLiveContent } from './contentService';
 import { CatalogItem } from './types';
 
-const EPISODE_ALERT_TASK = 'aparatchi-episode-alert-check-v1';
+const LEGACY_TASK = 'aparatchi-episode-alert-check-v1';
+const CATALOG_TASK = 'aparatchi-catalog-sync-v1';
 const EPISODE_ALERT_CHANNEL = 'episode-updates';
 const EPISODE_ALERT_FILE = `${FileSystem.documentDirectory}aparatchi-episode-alerts.json`;
 
@@ -167,30 +169,38 @@ const requestNotificationPermission = async () => {
   }
 };
 
+// Only the background callback writes the run record; foreground refreshes must
+// never masquerade as proof that Android actually dispatched the task.
+const runRecord = `${FileSystem.documentDirectory}aparatchi-background-result-v1.json`;
+async function recordRun(result: 'started' | 'failed' | 'current' | 'updated') {
+  try { await FileSystem.writeAsStringAsync(runRecord, JSON.stringify({ result, at: new Date().toISOString() })); } catch { /* diagnostic only */ }
+}
+export async function readCatalogBackgroundStatus() {
+  const registered = await TaskManager.isTaskRegisteredAsync(CATALOG_TASK).catch(() => null);
+  const registration = registered === null ? 'ثبت نامشخص' : registered ? 'ثبت شده' : 'ثبت نشده';
+  const labels = { started: 'شروع شد؛ نتیجه ثبت نشده', failed: 'بررسی ناموفق', current: 'کاتالوگ تغییری نداشت', updated: 'کاتالوگ تازه دریافت شد' };
+  try {
+    const entry = JSON.parse(await FileSystem.readAsStringAsync(runRecord));
+    const label = labels[entry.result as keyof typeof labels];
+    if (!label || !Number.isFinite(Date.parse(entry.at))) throw Error('Invalid record');
+    const at = new Date(entry.at).toLocaleString('fa-IR-u-ca-persian-nu-arabext', { timeZone: 'Asia/Tehran', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+    return `${registration} · آخرین بررسی به وقت ایران: ${at} · ${label}`;
+  } catch { return `${registration} · گزارشی از اجرای پس‌زمینه ثبت نشده`; }
+}
+
 const registerBackgroundCheck = async () => {
   try {
     const taskManagerAvailable = await TaskManager.isAvailableAsync();
     if (!taskManagerAvailable) return false;
-    const registered = await TaskManager.isTaskRegisteredAsync(EPISODE_ALERT_TASK);
-    if (!registered) {
-      await BackgroundTask.registerTaskAsync(EPISODE_ALERT_TASK, {
-        minimumInterval: 360,
-      });
-    }
+    const registered = await TaskManager.isTaskRegisteredAsync(CATALOG_TASK);
+    if (!registered) await BackgroundTask.registerTaskAsync(CATALOG_TASK, { minimumInterval: 15 });
+    if (await TaskManager.isTaskRegisteredAsync(LEGACY_TASK)) await BackgroundTask.unregisterTaskAsync(LEGACY_TASK);
     return true;
   } catch {
     return false;
   }
 };
 
-const unregisterBackgroundCheck = async () => {
-  try {
-    const registered = await TaskManager.isTaskRegisteredAsync(EPISODE_ALERT_TASK);
-    if (registered) await BackgroundTask.unregisterTaskAsync(EPISODE_ALERT_TASK);
-  } catch {
-    // Registration support differs between Expo Go, debug builds, and release builds.
-  }
-};
 
 async function showEpisodeNotification(item: CatalogItem) {
   const trigger = Platform.OS === 'android'
@@ -262,7 +272,6 @@ export async function setSeriesEpisodeAlert(
     const snapshots = { ...state.snapshots };
     delete snapshots[seriesId];
     const nextState = await saveEpisodeAlertState({ subscribedSeriesIds, snapshots });
-    if (!subscribedSeriesIds.length) await unregisterBackgroundCheck();
     return { enabled: false, permissionGranted: true, state: nextState };
   }
 
@@ -284,28 +293,33 @@ export async function setSeriesEpisodeAlert(
 
 export async function initializeEpisodeAlertSystem() {
   try {
+    await registerBackgroundCheck();
     await prepareAndroidChannel();
-    const state = await loadEpisodeAlertState();
-    if (state.subscribedSeriesIds.length && await notificationPermissionGranted()) {
-      await registerBackgroundCheck();
-    }
-    return state;
+    return await loadEpisodeAlertState();
   } catch {
     return EMPTY_STATE;
   }
 }
 
-if (!TaskManager.isTaskDefined(EPISODE_ALERT_TASK)) {
-  TaskManager.defineTask(EPISODE_ALERT_TASK, async () => {
+if (!TaskManager.isTaskDefined(CATALOG_TASK)) {
+  TaskManager.defineTask(CATALOG_TASK, async () => {
+    await recordRun('started');
     try {
+      const refresh = prepareLiveContent(Promise.resolve(true));
       const bundled = getBundledContent();
-      const cached = await loadCachedLiveContent(bundled);
-      const content = await loadLiveContent(cached || bundled);
-      if (content?.source === 'remote') {
-        await syncEpisodeAlerts(content.items, true);
+      let base = await readStartupSnapshot(bundled.updatedAt);
+      if (!base) {
+        const legacy = await loadCachedBootstrapContent() || bundled;
+        const restored = await loadCachedLiveContent(legacy);
+        base = { ...(restored || legacy), source: 'cache' };
       }
+      const content = await refresh(base);
+      if (!content || content.source !== 'remote' || !Number.isFinite(Date.parse(content.updatedAt)) || Date.parse(content.updatedAt) < Date.parse(base.updatedAt)) throw Error('Catalog not verified');
+      await recordRun(content.updatedAt === base.updatedAt && content.clientRevision === base.clientRevision ? 'current' : 'updated');
+      await syncEpisodeAlerts(content.items, true).catch(() => undefined);
       return BackgroundTask.BackgroundTaskResult.Success;
     } catch {
+      await recordRun('failed');
       return BackgroundTask.BackgroundTaskResult.Failed;
     }
   });

@@ -1,8 +1,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import { saveStartupSnapshot } from './startupSnapshot';
 import { CATALOG, VERIFIED_IRANIAN_SCHEDULE } from './data';
 import bundledBootstrapJson from './catalogBootstrap.json';
 import {
   CONTENT_REPOSITORY_BASES,
+  CONTENT_REPOSITORY_CDN_SHA_BASE_TEMPLATE,
+  CONTENT_REPOSITORY_HEAD_SHA_URL,
   REMOTE_CONTENT_BOOTSTRAP_URL,
   REMOTE_CONTENT_DETAIL_BASE_URL,
   REMOTE_CONTENT_INDEX_URL,
@@ -70,6 +73,7 @@ type RemoteCacheMetadata = {
 
 type RemoteCatalogManifest = {
   revision: string;
+  commitSha?: string;
   clientRevision?: string;
   catalogVersion?: string;
   catalogUpdatedAt?: string;
@@ -89,9 +93,11 @@ let memoryLiveDelta: unknown = null;
 let memoizedLocalPayload: CatalogPayload | null = null;
 let cacheMetadataLoaded = false;
 let cacheMetadata: RemoteCacheMetadata = {};
+let pinnedRepositorySha = '';
+let pinnedRepositoryShaAt = 0;
+let pinnedRepositoryShaEtag = '';
 const detailMemoryCache = new Map<string, CatalogItem>();
 const detailRequestCache = new Map<string, Promise<CatalogItem | null>>();
-const stableDetailPointerCache = new Map<string, { path: string; expiresAt: number }>();
 
 const DAY_IDS: DayId[] = [
   'saturday',
@@ -129,7 +135,70 @@ const REMOTE_ASSET_BASE = (() => {
   }
 })();
 
-const remoteRepositoryUrlCandidates = (value: string) => {
+const pinnedCdnUrlFor = (value: string, commitSha = pinnedRepositorySha) => {
+  const cleanSha = asString(commitSha).toLowerCase();
+  if (!/^[a-f0-9]{40}$/.test(cleanSha)) return '';
+  const url = asString(value);
+  if (!url) return '';
+
+  let relative = '';
+  for (const base of CONTENT_REPOSITORY_BASES) {
+    if (url.startsWith(base)) {
+      relative = url.slice(base.length);
+      break;
+    }
+  }
+  if (!relative) return '';
+
+  const pinnedBase = CONTENT_REPOSITORY_CDN_SHA_BASE_TEMPLATE.replace('{sha}', cleanSha);
+  try {
+    return new URL(relative, pinnedBase).toString();
+  } catch {
+    return `${pinnedBase}${relative}`;
+  }
+};
+
+const fetchLatestRepositoryCommitSha = async (): Promise<string | null> => {
+  const shaUrl = asString(CONTENT_REPOSITORY_HEAD_SHA_URL);
+  if (!shaUrl) return null;
+  if (pinnedRepositorySha && Date.now() - pinnedRepositoryShaAt < 15_000) {
+    return pinnedRepositorySha;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8_000);
+  try {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github.sha',
+      'Cache-Control': 'no-cache',
+    };
+    if (pinnedRepositoryShaEtag && pinnedRepositorySha) {
+      headers['If-None-Match'] = pinnedRepositoryShaEtag;
+    }
+    const response = await fetch(shaUrl, {
+      headers,
+      signal: controller.signal,
+    });
+    if (response.status === 304 && pinnedRepositorySha) {
+      pinnedRepositoryShaAt = Date.now();
+      return pinnedRepositorySha;
+    }
+    if (!response.ok) return null;
+    const sha = (await response.text()).trim().toLowerCase();
+    if (!/^[a-f0-9]{40}$/.test(sha)) return null;
+    pinnedRepositorySha = sha;
+    pinnedRepositoryShaAt = Date.now();
+    const etag = response.headers?.get?.('etag');
+    if (etag) pinnedRepositoryShaEtag = etag;
+    return sha;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const remoteRepositoryUrlCandidates = (value: string, commitSha = pinnedRepositorySha) => {
   const url = asString(value);
   if (!url) return [] as string[];
 
@@ -142,19 +211,31 @@ const remoteRepositoryUrlCandidates = (value: string) => {
   }
   if (!relative) return [url];
 
-  return [...new Set(CONTENT_REPOSITORY_BASES.map((base) => {
+  const pinnedUrl = pinnedCdnUrlFor(url, commitSha);
+  const baseUrls = CONTENT_REPOSITORY_BASES.map((base) => {
     try {
       return new URL(relative, base).toString();
     } catch {
       return `${base}${relative}`;
     }
-  }))];
+  });
+  return [...new Set([
+    baseUrls[0],
+    ...(pinnedUrl ? [pinnedUrl] : []),
+    ...baseUrls.slice(1),
+  ].filter(Boolean))];
 };
 
 const resolveCatalogAsset = (value: unknown) => {
   const raw = asString(value).trim();
   if (!raw) return '';
-  if (/^https?:\/\//i.test(raw)) return raw.replace(/^http:\/\//i, 'https://');
+  if (/^https?:\/\//i.test(raw)) {
+    // Existing generated artwork may reference the original private GitHub paths.
+    for (const base of CONTENT_REPOSITORY_BASES) {
+      if (raw.startsWith(base + 'assets/')) return new URL(raw.slice(base.length), REMOTE_ASSET_BASE).toString();
+    }
+    return raw.replace(/^http:\/\//i, 'https://');
+  }
   if (/^\/\//.test(raw)) return `https:${raw}`;
   if (/^(?:\.\/)?assets\//i.test(raw) && REMOTE_ASSET_BASE) {
     try {
@@ -1693,8 +1774,14 @@ const readCachedBootstrapPayload = async (): Promise<CatalogPayload | null> => {
   try {
     const info = await FileSystem.getInfoAsync(BOOTSTRAP_CACHE_URI);
     if (!info.exists) return null;
-    const parsed = await parsePayloadCooperatively(JSON.parse(await FileSystem.readAsStringAsync(BOOTSTRAP_CACHE_URI)));
-    if (parsed?.items.length) memoryBootstrapContent = parsed;
+    const stored = JSON.parse(await FileSystem.readAsStringAsync(BOOTSTRAP_CACHE_URI));
+    const selfContained = stored?.cacheSchema === 1;
+    const parsed = await parsePayloadCooperatively(selfContained ? stored.payload : stored);
+    const expectedCount = selfContained ? stored.itemCount : cacheMetadata.bootstrapItemCount;
+    if (!parsed?.items.length || !expectedCount || parsed.items.length !== expectedCount) return null;
+    if (!selfContained && cacheMetadata.bootstrapClientRevision &&
+        parsed.clientRevision !== cacheMetadata.bootstrapClientRevision) return null;
+    memoryBootstrapContent = parsed;
     return parsed;
   } catch {
     return null;
@@ -1705,30 +1792,24 @@ const writeCachedBootstrapPayload = async (rawPayload: string, parsed: CatalogPa
   memoryBootstrapContent = parsed;
   if (!BOOTSTRAP_CACHE_URI) return;
   try {
-    await FileSystem.writeAsStringAsync(BOOTSTRAP_CACHE_URI, rawPayload);
+    // Completeness travels with the payload, never in a separately written file.
+    await FileSystem.writeAsStringAsync(BOOTSTRAP_CACHE_URI, JSON.stringify({
+      cacheSchema: 1, itemCount: parsed.items.length, payload: JSON.parse(rawPayload),
+    }));
   } catch {
-    // A bootstrap cache write must never delay or reject the visible catalog.
+    // Storage failure must not reject otherwise valid remote content.
   }
 };
 
 export async function loadCachedBootstrapContent(): Promise<LoadedContent | null> {
   await readCacheMetadata();
-  // Old versions wrote sampled caches without completeness metadata. Prefer the
-  // complete APK snapshot and avoid parsing that legacy JSON on the JS thread.
-  if (!cacheMetadata.bootstrapItemCount) return null;
-  if (cacheMetadata.bootstrapItemCount < LOCAL_PAYLOAD.items.length) return null;
-  if (
-    cacheMetadata.bootstrapItemCount === LOCAL_PAYLOAD.items.length &&
-    cacheMetadata.bootstrapClientRevision &&
-    cacheMetadata.bootstrapClientRevision === LOCAL_PAYLOAD.clientRevision
-  ) return null;
+  // The reader validates self-contained caches or legacy metadata. A newer
+  // complete catalog may legitimately shrink after removals.
   const cached = await readCachedBootstrapPayload();
   if (!cached?.items.length) return null;
-  if (Date.parse(cached.updatedAt) < Date.parse(LOCAL_PAYLOAD.updatedAt)) return null;
-  // Never let an older sampled cache replace the complete catalog bundled in a
-  // newer APK. Future complete snapshots can still grow beyond the APK count.
-  if (cached.items.length < LOCAL_PAYLOAD.items.length) return null;
-  if (cacheMetadata.bootstrapItemCount && cached.items.length !== cacheMetadata.bootstrapItemCount) return null;
+  const cachedTime = Date.parse(cached.updatedAt);
+  const bundledTime = Date.parse(LOCAL_PAYLOAD.updatedAt);
+  if (!Number.isFinite(cachedTime) || (Number.isFinite(bundledTime) && cachedTime < bundledTime)) return null;
   return { ...cached, source: 'cache' };
 }
 
@@ -1766,17 +1847,17 @@ export async function loadCachedLiveContent(base: LoadedContent): Promise<Loaded
  * snapshot remains visible. Manifest and bootstrap start together; the result
  * is accepted only when their revisions match.
  */
-export async function loadBootstrapContent(): Promise<LoadedContent | null> {
+export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManifest?: RemoteCatalogManifest): Promise<LoadedContent | null> {
   const remoteUrl = REMOTE_CONTENT_BOOTSTRAP_URL.trim();
   if (!remoteUrl) return null;
   await readCacheMetadata();
 
-  // Bootstrap and manifest are both small. Start them together so the manifest
-  // truth check does not add another 2–3 seconds before the first catalog byte.
-  const manifestPromise = fetchRemoteManifest().catch(() => null);
+  // Start the manifest alongside the complete recovery snapshot. The latter
+  // can exceed 15 MB when a device predates the current live baseline.
+  const manifestPromise = verifiedManifest ? Promise.resolve(verifiedManifest) : fetchRemoteManifest(true).catch(() => null);
   const currentBootstrap = memoryBootstrapContent || normalizedLocalPayload();
 
-  const candidates = remoteRepositoryUrlCandidates(remoteUrl);
+  const candidates = remoteRepositoryUrlCandidates(remoteUrl, verifiedManifest?.commitSha);
   if (!candidates.length) return null;
   const revisionToken = String(Date.now());
   const controllers = candidates.map(() => new AbortController());
@@ -1792,6 +1873,7 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
       const currentIsComplete = Boolean(
         manifest?.clientRevision &&
         currentBootstrap.clientRevision === manifest.clientRevision &&
+        (!manifest.catalogUpdatedAt || currentBootstrap.updatedAt === manifest.catalogUpdatedAt) &&
         (!manifest.bootstrapItemCount || currentBootstrap.items.length === manifest.bootstrapItemCount)
       );
       if (!currentIsComplete || settled) return;
@@ -1809,7 +1891,8 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
 
     candidates.forEach((candidate, index) => {
       const controller = controllers[index];
-      const timeout = setTimeout(() => controller.abort(), 8000);
+      // Allow a complete recovery over mobile data, not just a fast LAN.
+      const timeout = setTimeout(() => controller.abort(), 180_000);
       const separator = candidate.includes('?') ? '&' : '?';
 
       void (async () => {
@@ -1834,11 +1917,14 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
           const payloadClientRevision = asString(
             bootstrapRecord.clientRevision ?? bootstrapRecord.client_revision,
           );
-          if (manifest?.clientRevision && payloadClientRevision !== manifest.clientRevision) return;
+          if (!manifest?.clientRevision || payloadClientRevision !== manifest.clientRevision) return;
 
           const parsed = await parsePayloadCooperatively(rawBootstrap);
           if (settled) return;
           if (!parsed?.items.length) return;
+          // Never persist a recovery snapshot older than the catalog on screen.
+          const floor = Date.parse(visibleUpdatedAt);
+          if (Number.isFinite(floor) && !(Date.parse(parsed.updatedAt) >= floor)) return;
           if (
             manifest?.clientItemCount &&
             manifest?.bootstrapItemCount &&
@@ -1858,7 +1944,8 @@ export async function loadBootstrapContent(): Promise<LoadedContent | null> {
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          void writeCachedBootstrapPayload(rawBootstrapText, parsed);
+          try { await saveStartupSnapshot(parsed); } catch { resolve(null); return; }
+          await writeCachedBootstrapPayload(rawBootstrapText, parsed);
           if (manifest?.bootstrapRevision) {
             cacheMetadata = {
               ...cacheMetadata,
@@ -1930,20 +2017,21 @@ const writeCacheMetadata = async (metadata: RemoteCacheMetadata) => {
   }
 };
 
-const fetchRemoteManifest = async (): Promise<RemoteCatalogManifest | null> => {
+const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogManifest | null> => {
   const manifestUrl = REMOTE_CONTENT_MANIFEST_URL.trim();
   if (!manifestUrl) return null;
 
   const manifestCandidates = remoteRepositoryUrlCandidates(manifestUrl);
   if (!manifestCandidates.length) return null;
-  const rawCandidates = manifestCandidates.filter((candidate) => /raw\.githubusercontent\.com/i.test(candidate));
-  const mirrorCandidates = manifestCandidates.filter((candidate) => !/raw\.githubusercontent\.com/i.test(candidate));
+  // The configured publication endpoint is authoritative; mutable legacy CDN mirrors are not.
+  const rawCandidates = manifestCandidates.filter((candidate) => candidate === manifestUrl || /raw\.githubusercontent\.com/i.test(candidate));
+  const mirrorCandidates = manifestCandidates.filter((candidate) => !rawCandidates.includes(candidate));
 
   const fetchManifestCandidate = async (candidate: string): Promise<RemoteCatalogManifest | null> => {
     const separator = candidate.includes('?') ? '&' : '?';
     const requestUrl = candidate + separator + '_aparatchi_manifest=' + Date.now();
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 2400);
+    const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
       const response = await fetch(requestUrl, {
         headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
@@ -2028,9 +2116,40 @@ const fetchRemoteManifest = async (): Promise<RemoteCatalogManifest | null> => {
     });
   };
 
+  const fetchPinnedCdnManifest = async (): Promise<RemoteCatalogManifest | null> => {
+    if (typeof fetchLatestRepositoryCommitSha !== 'function' || typeof pinnedCdnUrlFor !== 'function') {
+      return null;
+    }
+    const sha = await fetchLatestRepositoryCommitSha();
+    if (!sha) return null;
+    const pinnedUrl = pinnedCdnUrlFor(manifestUrl, sha);
+    if (!pinnedUrl) return null;
+    const pinned = await fetchManifestCandidate(pinnedUrl);
+    return pinned ? { ...pinned, commitSha: sha } : null;
+  };
+
   // Start source truth and CDN at the same instant. Give Raw only a short
   // truth window; a stale CDN manifest must never beat a healthy Raw response.
   const rawPromise = firstValidManifest(rawCandidates);
+  // A mutable @main mirror can transport a known revision, not certify that
+  // GitHub is unchanged. However, a commit-SHA-pinned CDN URL (@<40-char SHA>
+  // resolved from GitHub API) is cryptographically immutable source truth and
+  // keeps auto-sync working when raw.githubusercontent.com is throttled/blocked.
+  if (sourceOnly) {
+    const rawFast = await Promise.race([
+      rawPromise,
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 1500)),
+    ]);
+    if (rawFast && rawFast !== 'timeout') return rawFast;
+    const pinnedPromise = fetchPinnedCdnManifest();
+    if (rawFast === null) return pinnedPromise;
+    const winner = await Promise.race([
+      rawPromise.then((value) => ({ source: 'raw' as const, value })),
+      pinnedPromise.then((value) => ({ source: 'pinned' as const, value })),
+    ]);
+    if (winner.value) return winner.value;
+    return winner.source === 'raw' ? await pinnedPromise : await rawPromise;
+  }
   const mirrorPromise = firstValidManifest(mirrorCandidates);
   const rawPreferred = await Promise.race([
     rawPromise,
@@ -2056,25 +2175,38 @@ const fetchRemoteManifest = async (): Promise<RemoteCatalogManifest | null> => {
  * already visible. Transport stays proportional to changed titles instead of
  * re-downloading/parsing the complete navigation file after every hourly sync.
  */
-export async function loadLiveContent(base: LoadedContent): Promise<LoadedContent | null> {
+export function prepareLiveContent(online: Promise<boolean>) {
+  // Probe the revision during disk restoration, but merge only against the restored base.
+  const manifest = online.then(connected => connected ? fetchRemoteManifest(true) : null).catch(() => null);
+  return async (base: LoadedContent) => {
+    const verified = await manifest;
+    if (!verified?.clientRevision) return null;
+    // Compare, merge and (if needed) recover against one publication. Never
+    // download a large snapshot or mark it current on an unverified mirror hint.
+    return (await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified);
+  };
+}
+
+export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<RemoteCatalogManifest | null>): Promise<LoadedContent | null> {
   const remoteUrl = REMOTE_CONTENT_LIVE_URL.trim();
   if (!remoteUrl || !base.items.length) return null;
-
-  const candidates = remoteRepositoryUrlCandidates(remoteUrl);
-  if (!candidates.length) return null;
 
   // Check the tiny manifest before opening either catalog-live connection.
   // While the hourly Content action is rebuilding files, the published manifest
   // still describes the current on-device revision; downloading/parsing the
   // multi-megabyte live delta in parallel only steals bandwidth and blocks taps.
-  const manifest = await fetchRemoteManifest().catch(() => null);
+  const manifest = await (prefetched ?? fetchRemoteManifest(true).catch(() => null));
   if (!manifest?.clientRevision) return null;
   if (
     base.clientRevision === manifest.clientRevision &&
+    (!manifest.catalogUpdatedAt || base.updatedAt === manifest.catalogUpdatedAt) &&
     (!manifest.clientItemCount || base.items.length === manifest.clientItemCount)
   ) {
     return { ...base, source: 'remote' };
   }
+
+  const candidates = remoteRepositoryUrlCandidates(remoteUrl, manifest.commitSha);
+  if (!candidates.length) return null;
 
   const controllers = candidates.map(() => new AbortController());
   const revisionToken = String(Date.now());
@@ -2114,7 +2246,8 @@ export async function loadLiveContent(base: LoadedContent): Promise<LoadedConten
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          void writeCachedLiveDelta(rawText, live);
+          try { await saveStartupSnapshot(merged); } catch { resolve(null); return; }
+          await writeCachedLiveDelta(rawText, live);
           resolve({ ...merged, source: 'remote' });
         } catch {
           // Another mirror may still have the manifest-matching live revision.
@@ -2441,8 +2574,8 @@ const resolveStableDetailPath = async (summary: CatalogItem, fallbackPath: strin
   if (!identityMatch) return fallbackPath;
 
   const identity = identityMatch[1].toLowerCase();
-  const cached = stableDetailPointerCache.get(identity);
-  if (cached && cached.expiresAt > Date.now()) return cached.path;
+  // This is already a recovery attempt. Re-read the mutable pointer on retry:
+  // a cached pointer may name the very shard that just failed.
 
   const stablePath = `catalog-stable/${identity}.json`;
   const stableUrl = detailUrlFor(stablePath);
@@ -2466,11 +2599,7 @@ const resolveStableDetailPath = async (summary: CatalogItem, fallbackPath: strin
   const rawPointerPath = await boundedStablePointerPath(rawCandidates, 1800);
   const currentPath = rawPointerPath || await boundedStablePointerPath(mirrorCandidates, 1800);
 
-  if (currentPath) {
-    stableDetailPointerCache.set(identity, { path: currentPath, expiresAt: Date.now() + 5 * 60_000 });
-    return currentPath;
-  }
-  return fallbackPath;
+  return currentPath || fallbackPath;
 };
 
 const detailSatisfiesSummary = (summary: CatalogItem, detail: CatalogItem) => {

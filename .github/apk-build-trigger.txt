@@ -1,1 +1,1 @@
-Build Android 0.16.26: lazy offline detail previews and stable scrolling
+Build Android 0.16.49 / 80: clean menu, verified fresh startup catalog and background sync
