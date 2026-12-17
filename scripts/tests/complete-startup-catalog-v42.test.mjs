@@ -23,7 +23,9 @@ test('release refresh accepts only manifest-declared complete title counts', () 
 test('runtime rejects truncated remote and legacy sampled caches', () => {
   assert.ok(service.includes('manifest.clientItemCount !== manifest.bootstrapItemCount'));
   assert.ok(service.includes('parsed.items.length !== manifest.bootstrapItemCount'));
-  assert.ok(service.includes('cached.items.length < LOCAL_PAYLOAD.items.length'));
+  assert.ok(service.includes('parsed.items.length !== expectedCount'));
+  assert.ok(service.includes('selfContained ? stored.itemCount : cacheMetadata.bootstrapItemCount'));
+  assert.ok(service.includes('parsed.clientRevision !== cacheMetadata.bootstrapClientRevision'));
   assert.ok(service.includes('declaredItemCount !== itemOrder.length'));
   assert.ok(service.includes('if (!item) return null;'));
 });
@@ -33,8 +35,9 @@ test('startup, resume and manual refresh use live delta before complete-bootstra
   const end = app.indexOf('useEffect(() => {', start);
   const reload = app.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.ok(reload.includes('await loadLiveContent(contentRef.current)'));
-  assert.ok(reload.indexOf('await loadLiveContent(contentRef.current)') < reload.indexOf('await loadBootstrapContent()'));
+  assert.ok(reload.includes('await refreshRestoredCatalog(contentRef.current)'));
+  const shared = service.slice(service.indexOf('export function prepareLiveContent'), service.indexOf('export async function loadLiveContent'));
+  assert.ok(shared.includes('(await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified)'));
   assert.ok(!reload.includes('loadContent('));
 });
 

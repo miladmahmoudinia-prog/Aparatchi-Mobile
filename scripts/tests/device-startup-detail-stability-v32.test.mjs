@@ -8,9 +8,11 @@ test('cold online start keeps compact snapshots ahead of the full index', async 
   const end = source.indexOf('const firstApplied = applyContent(firstContent);', start);
   const block = source.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.ok(block.includes('liveContent = await loadLiveContent(contentRef.current);'));
-  assert.ok(source.includes('const cachedLive = initialLoad ? await loadCachedLiveContent(cachedBase) : null;'));
+  assert.ok(block.includes('liveContent = await refreshRestoredCatalog(contentRef.current);'));
+  assert.ok(source.includes('const cachedLive = initialLoad && !snapshot ? await loadCachedLiveContent(cachedBase) : null;'));
   assert.ok(block.includes('firstContent = contentRef.current;'));
+  const service = await fs.readFile('src/contentService.ts', 'utf8');
+  assert.ok(service.includes('(await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified)'));
   assert.ok(!block.includes('loadContent('));
   assert.ok(!block.includes('loadContent(false, true)'));
 });

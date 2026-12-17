@@ -27,6 +27,7 @@ test('bundled descriptions and people load synchronously from one bucket without
         if(name==='./detailPreviews.generated') return previewExports;
         if(name==='./catalogBootstrap.json') return bundle;
         if(name==='./config') return config;
+        if(name==='./startupSnapshot') return {saveStartupSnapshot:async()=>{}};
         if(name==='./data') return {CATALOG:[],VERIFIED_IRANIAN_SCHEDULE:[]};
         if(name==='expo-file-system/legacy') return {};
         throw Error(name);
@@ -67,6 +68,8 @@ test('details retain one cast tree, and grid restoration cannot override a new d
   assert.ok(!grid.includes('.scrollToOffset('));
   assert.ok(grid.includes('contentOffset={initialContentOffset}'));
   const rail=app.slice(app.indexOf('const HorizontalCatalog ='),app.indexOf('const StarPersonButton ='));
-  assert.ok(rail.includes('initialNumToRender={3}'));
-  assert.ok(!rail.includes('initialNumToRender={10}'));
+  const initial = Number(rail.match(/initialNumToRender=\{(\d+)\}/)?.[1]);
+  const batch = Number(rail.match(/maxToRenderPerBatch=\{(\d+)\}/)?.[1]);
+  assert.ok(initial >= 1 && initial <= 4, 'only a few initial cards may load');
+  assert.ok(batch >= 1 && batch <= 2, 'following cards load in bounded batches');
 });

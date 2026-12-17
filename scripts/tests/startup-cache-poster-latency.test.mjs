@@ -9,13 +9,16 @@ const app = fs.readFileSync('App.tsx', 'utf8');
 const service = fs.readFileSync('src/contentService.ts', 'utf8');
 const start = app.indexOf('const reloadContent = async');
 const reloadSource = app.slice(start, app.indexOf('\n  useEffect(() => {', start));
-const snapshot = (revision) => ({ clientRevision: revision, items: [{ id: revision }], source: 'cache' });
+const snapshot = (revision) => ({ clientRevision: revision, updatedAt: '2026-12-17T00:00:00Z', items: [{ id: revision }], source: 'cache' });
+const prepareStart = service.indexOf('export function prepareLiveContent');
+const prepareEnd = service.indexOf('export async function loadLiveContent', prepareStart);
+const prepareSource = stripTypeScriptTypes(service.slice(prepareStart, prepareEnd).replace(/^export /gm, ''));
 const deferred = () => {
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
 };
-const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
 
 function harness(overrides = {}) {
   const events = [];
@@ -26,6 +29,12 @@ function harness(overrides = {}) {
     contentRef: { current: snapshot('bundled') },
     contentRevisionRef: { current: 'bundled' },
     startupFallbackContentRef: { current: null },
+    nextAutoCheckRef: { current: 0 },
+    retryDelayRef: { current: 15000 },
+    pendingResumeRefreshRef: { current: false },
+    AppState: {currentState:'active'},
+    readStartupSnapshot: async () => null,
+    fetchRemoteManifest: async () => ({clientRevision:'verified'}),
     internetIsReachable: async () => true,
     loadedContentRevision: (value) => value.clientRevision,
     visibleLoadedContent: (value) => value,
@@ -43,6 +52,7 @@ function harness(overrides = {}) {
     loadBootstrapContent: async () => null,
     ...overrides,
   };
+  context.prepareLiveContent = vm.runInNewContext(prepareSource + '\nprepareLiveContent;', context);
   context.dismissStartup = () => events.push(['reveal', context.contentRef.current.clientRevision]);
   const reload = vm.runInNewContext(stripTypeScriptTypes(reloadSource) + '\nreloadContent;', context);
   return { reload, context, events };
