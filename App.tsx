@@ -45,6 +45,7 @@ import {
 } from 'react-native-safe-area-context';
 import { memo, startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { COLORS, DAYS } from './src/data';
+import { CONTENT_REPOSITORY_BASES } from './src/config';
 import { loadVerifiedForeignSchedule } from './src/foreignSchedule';
 import { readStartupSnapshot } from './src/startupSnapshot';
 import { getBundledContent, loadCachedBootstrapContent, loadCachedLiveContent, loadCatalogItemDetail, getCatalogItemPreview, prepareLiveContent, LoadedContent } from './src/contentService';
@@ -78,7 +79,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.49';
+const APP_DISPLAY_VERSION = '0.16.50';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -243,9 +244,24 @@ const optimizedImageUrl = (
 ) => String(value || '').trim().replace(/^http:\/\//i, 'https://');
 
 
+// Catalog assets may be normalized against an optional Pages endpoint which
+// is not enabled. The two public Content mirrors contain the same files.
+const repositoryArtworkCandidates = (image: string) => {
+  const relative = CONTENT_REPOSITORY_BASES
+    .map(base => image.startsWith(base + 'assets/') ? image.slice(base.length) : '')
+    .find(Boolean);
+  if (!relative) return [];
+  const [publicBase, rawBase, cdnBase] = CONTENT_REPOSITORY_BASES;
+  const defaultPages = publicBase === 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/';
+  const bases = defaultPages ? [rawBase, cdnBase, publicBase] : [publicBase, rawBase, cdnBase];
+  return [...new Set(bases.map(base => base + relative))];
+};
+
 const personImageCandidates = (value?: string) => {
   const image = optimizedImageUrl(value, 'person');
   if (!image) return [];
+  const repository = repositoryArtworkCandidates(image);
+  if (repository.length) return repository;
 
   const candidates: string[] = [];
   const sourceWithoutProtocol = image.replace(/^https?:\/\//i, '');
@@ -271,6 +287,8 @@ const catalogArtworkCandidates = (
 ) => {
   const image = optimizedImageUrl(value, kind);
   if (!isSafeHttpUrl(image) || isPlaceholderUrl(image)) return [];
+  const repository = repositoryArtworkCandidates(image);
+  if (repository.length) return repository;
 
   const candidates: string[] = [];
   const sourceWithoutProtocol = image.replace(/^https?:\/\//i, '');
@@ -2935,7 +2953,14 @@ function PeopleSection({
     });
   }, [item.people]);
 
-  if (!people.length) return null;
+  if (!people.length) return (
+    <View style={styles.peopleSection}>
+      <Text style={styles.peopleSectionTitle}>عوامل و بازیگران</Text>
+      <Text style={styles.peopleSectionSubtitle}>
+        {item.detailPath && !item.detailLoaded ? 'در حال دریافت اطلاعات عوامل…' : 'اطلاعات عوامل این عنوان هنوز از منبع دریافت نشده است.'}
+      </Text>
+    </View>
+  );
 
   return (
     <View style={styles.peopleSection}>
@@ -3109,13 +3134,20 @@ function HomeStarsSectionBase({
         : personWorksFor(person, catalog).map((item) => item.id);
       if (!matchedIds.length) continue;
       const current = merged.get(key);
+      const knownPortrait = !isSafeHttpUrl(person.image)
+        ? matchedIds.flatMap(id => catalogById.get(String(id))?.people || [])
+          .find(cast => isSafeHttpUrl(cast.image) &&
+            (person.tmdbId && cast.tmdbId ? person.tmdbId === cast.tmdbId :
+              normalizeComparableText(personName(cast)) === normalizeComparableText(personName(person))))
+          ?.image
+        : undefined;
       const nextIds = [...new Set([...(current?.itemIds || []), ...matchedIds])];
       const next: FeaturedPerson = {
         ...(current || person),
         ...person,
         itemIds: nextIds,
         workCount: nextIds.length,
-        image: isSafeHttpUrl(person.image) ? person.image : current?.image,
+        image: isSafeHttpUrl(person.image) ? person.image : current?.image || knownPortrait,
       };
       merged.set(key, next);
     }
@@ -3334,7 +3366,7 @@ function ImdbTopPoster({
   item?: CatalogItem | null;
   compact?: boolean;
 }) {
-  const poster = entry.poster || item?.poster || item?.posterFallback || item?.backdrop;
+  const poster = [entry.poster, item?.poster, item?.posterFallback, item?.backdrop].find(url => isSafeHttpUrl(url) && !isPlaceholderUrl(url));
   return (
     <View style={[styles.imdbPosterBlock, compact && styles.imdbPosterBlockCompact]}>
       <View style={[styles.imdbRankBadge, { backgroundColor: imdbRankColor(entry.rank) }]}>
@@ -4171,7 +4203,18 @@ function CatalogListScreen({
   const [filteredState, setFilteredState] = useState<{ catalog: CatalogItem[]; filter: SearchFilter; items: CatalogItem[] } | null>(null);
   const cachedItems = catalogFilterCache.get(catalog)?.get(initialFilter);
   const matchingItems = cachedItems || (filteredState?.catalog === catalog && filteredState.filter === initialFilter ? filteredState.items : null);
-  const baseItems = matchingItems && initialFilter === 'latest' ? matchingItems.slice(0, 100) : matchingItems || [];
+  const firstFrameItems = useMemo(() => {
+    if (matchingItems) return [];
+    const first: CatalogItem[] = [];
+    for (const item of catalog) {
+      if (fastCatalogFilterMatch(item, initialFilter)) first.push(item);
+      if (first.length >= 16) break;
+    }
+    return first;
+  }, [catalog, initialFilter, matchingItems]);
+  const baseItems = matchingItems
+    ? initialFilter === 'latest' ? matchingItems.slice(0, 100) : matchingItems
+    : firstFrameItems;
   useEffect(() => {
     if (cachedItems) return undefined;
     let cancelled = false;
@@ -4226,7 +4269,7 @@ function CatalogListScreen({
         {query ? <Pressable onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" color={COLORS.muted} size={18} /></Pressable> : null}
       </View>
       <View style={styles.catalogGridToolbar}>
-        <Text style={styles.resultCountInline}>{toPersianDigits(results.length)} نتیجه</Text>
+        <Text style={styles.resultCountInline}>{matchingItems ? `${toPersianDigits(results.length)} نتیجه` : 'در حال تکمیل فهرست…'}</Text>
         <View style={styles.gridDensityToggle}>
           {([2, 4] as const).map((count) => (
             <Pressable

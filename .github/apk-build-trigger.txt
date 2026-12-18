@@ -1,1 +1,1 @@
-Build Android 0.16.49 / 80: clean menu, verified fresh startup catalog and background sync
+0.16.50 build 81: content availability, mirrored artwork, category first frame, cast recovery

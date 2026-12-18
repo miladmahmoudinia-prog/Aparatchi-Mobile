@@ -129,7 +129,11 @@ const REMOTE_ASSET_BASE = (() => {
   const remote = REMOTE_CONTENT_URL.trim();
   if (!remote) return '';
   try {
-    return new URL('.', remote).toString();
+    // When no explicit publication endpoint is configured, Content is still
+    // public on GitHub Raw; do not make all artwork depend on optional Pages.
+    const preferred = CONTENT_REPOSITORY_BASES[0] === 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/'
+      ? CONTENT_REPOSITORY_BASES[1] : CONTENT_REPOSITORY_BASES[0];
+    return new URL('.', preferred).toString();
   } catch {
     return '';
   }
@@ -2681,7 +2685,7 @@ export async function loadCatalogItemDetail(summary: CatalogItem): Promise<Catal
       if (!detailSatisfiesSummary(summary, normalized)) return null;
       // Keep the summary path on the selected object so App does not downgrade
       // a freshly resolved detail merely because its lightweight index was stale.
-      return { ...normalized, detailPath: summaryDetailPath, detailLoaded: true } as CatalogItem;
+      return { ...normalized, people: normalized.people?.length ? normalized.people : summary.people, detailPath: summaryDetailPath, detailLoaded: true } as CatalogItem;
     };
 
     if (cacheUri) {
