@@ -162,13 +162,20 @@ test('poster timeout stops after load and never cancels its last remaining sourc
 test('the reported operator movie skips provider default artwork before its real poster', () => {
   const from = app.indexOf('const isPlaceholderUrl =');
   const to = app.indexOf('\n\nconst internetIsReachable', from);
-  const context = { isSafeHttpUrl: (url) => /^https?:\/\//i.test(url) };
+  const CONTENT_REPOSITORY_BASES = [
+    'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/',
+    'https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/',
+    'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/',
+  ];
+  const context = { isSafeHttpUrl: (url) => /^https?:\/\//i.test(url), CONTENT_REPOSITORY_BASES };
   const candidates = vm.runInNewContext(stripTypeScriptTypes(app.slice(from, to)) + '\ncatalogArtworkCandidates;', context);
   assert.equal(candidates('https://thumb.upera.tv/s3/posters/default.jpg').length, 0);
   const actual = candidates('https://thumb.upera.tv/s3/posters/JfIqVB8KSsv0h6WL2HiA.jpg');
   assert.equal(actual.length, 2);
   assert.ok(actual[0].startsWith('https://wsrv.nl/'));
   assert.equal(actual[1], 'https://thumb.upera.tv/s3/posters/JfIqVB8KSsv0h6WL2HiA.jpg');
+  const mirrored = 'assets/media/imdb/poster.jpg';
+  assert.deepEqual([...candidates(CONTENT_REPOSITORY_BASES[0]+mirrored)], [CONTENT_REPOSITORY_BASES[1]+mirrored, CONTENT_REPOSITORY_BASES[2]+mirrored, CONTENT_REPOSITORY_BASES[0]+mirrored]);
 });
 
 test('native splash remains until the React startup artwork is committed', () => {
