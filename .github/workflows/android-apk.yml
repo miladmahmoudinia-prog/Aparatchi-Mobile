@@ -79,7 +79,7 @@ jobs:
         run: node scripts/refresh-bundled-bootstrap.mjs
 
       - name: Check catalog and download recovery
-        run: node --test scripts/tests/auto-catalog-source.test.mjs scripts/tests/first-install-freshness-v33.test.mjs scripts/tests/catalog-revision-integrity.test.mjs scripts/tests/download-response-recovery.test.mjs scripts/tests/playback-*.test.mjs scripts/tests/catalog-cache-recovery.test.mjs scripts/tests/catalog-fallback-offline.test.mjs scripts/tests/startup-live-truth-v46.test.mjs scripts/tests/live-catalog-growth-v44.test.mjs scripts/tests/instant-startup-cache-v41.test.mjs scripts/tests/background-catalog-v44.test.mjs scripts/tests/cast-first-paint-v48.test.mjs scripts/tests/clean-menu-v49.test.mjs scripts/tests/artwork-availability-v50.test.mjs scripts/tests/home-scroll-collection-v51.test.mjs scripts/tests/collection-scroll-restore-v29.test.mjs scripts/tests/unique-collection-films-v52.test.mjs
+        run: node --test scripts/tests/auto-catalog-source.test.mjs scripts/tests/first-install-freshness-v33.test.mjs scripts/tests/catalog-revision-integrity.test.mjs scripts/tests/download-response-recovery.test.mjs scripts/tests/playback-*.test.mjs scripts/tests/catalog-cache-recovery.test.mjs scripts/tests/catalog-fallback-offline.test.mjs scripts/tests/startup-live-truth-v46.test.mjs scripts/tests/live-catalog-growth-v44.test.mjs scripts/tests/instant-startup-cache-v41.test.mjs scripts/tests/background-catalog-v44.test.mjs scripts/tests/cast-first-paint-v48.test.mjs scripts/tests/clean-menu-v49.test.mjs scripts/tests/artwork-availability-v50.test.mjs scripts/tests/home-scroll-collection-v51.test.mjs scripts/tests/collection-scroll-restore-v29.test.mjs scripts/tests/unique-collection-films-v52.test.mjs scripts/tests/strict-shelf-policy-v53.test.mjs
 
       - name: Type-check application
         run: npm run typecheck
@@ -124,7 +124,7 @@ jobs:
           "$SIGNER" verify --print-certs /tmp/previous.apk > /tmp/previous-cert.txt
           APK=android/app/build/outputs/apk/release/app-release.apk
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/apk-badging.txt
-          grep -E "^package: name='com.aparatchi.mobile' versionCode='83' versionName='0.16.52'" /tmp/apk-badging.txt
+          grep -E "^package: name='com.aparatchi.mobile' versionCode='84' versionName='0.16.53'" /tmp/apk-badging.txt
           "$SIGNER" verify --print-certs "$APK" > /tmp/candidate-cert.txt
           grep '^Signer #1 certificate SHA-256 digest:' /tmp/previous-cert.txt > /tmp/previous-sha.txt
           grep '^Signer #1 certificate SHA-256 digest:' /tmp/candidate-cert.txt > /tmp/candidate-sha.txt
@@ -136,7 +136,7 @@ jobs:
       - name: Upload signed test APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-0.16.52-retained-scroll-unique-collections-build83
+          name: apk-0.16.53-strict-shelves-no-operator-build84
           path: Aparatchi-Android-Release.apk
           if-no-files-found: error
           retention-days: 3

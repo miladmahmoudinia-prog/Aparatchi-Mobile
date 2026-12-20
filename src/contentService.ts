@@ -401,7 +401,7 @@ const correctedCountryMetadata = (
   codes = [...new Set(codes)];
   return {
     countryCodes: codes,
-    countryLabels: codes.map((code) => COUNTRY_LABELS_FA[code] || code),
+    countryLabels: codes.length ? codes.map((code) => COUNTRY_LABELS_FA[code] || code) : metadata.countryLabels,
     countryNames: [...new Set(countryNames)],
   };
 };
@@ -774,6 +774,8 @@ const normalizeDownloadFile = (
   // Aparatchi never exposes provider purchase/subscription pages. Drop them at
   // the catalog boundary so stale cached catalogs cannot render or open one.
   if (requestedMode === 'purchase' || asBoolean(file.purchaseRequired)) return null;
+  // Retired carrier portals are never valid app actions, including a stale cached row.
+  if (requestedMode.startsWith('operator-') || asBoolean(file.operatorOnly) || Number(file.trafficOo) === 1 || isOperatorPortalUrl(url)) return null;
   const explicitOperator = (asBoolean(file.operatorOnly) || requestedMode.startsWith('operator-')) &&
     isOperatorPortalUrl(url);
   const inferredOperatorMode = /download|دریافت|دانلود/i.test(
@@ -989,6 +991,16 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
   }
 
   if (!id || !type || !nameFa) return null;
+  const rawSections = Array.isArray(item.downloads) ? item.downloads : [];
+  const retiredOperatorOnly = rawSections.some(section => Array.isArray(section?.files) && section.files.some((file: Record<string, unknown>) =>
+    asString(file?.mode).startsWith('operator-') || asBoolean(file?.operatorOnly) || Number(file?.trafficOo) === 1 || isOperatorPortalUrl(asString(file?.url ?? file?.link))
+  ));
+  const regionalEvidence = {
+    ...(stringArray(item.originCountryCodes).length ? { originCountryCodes: stringArray(item.originCountryCodes) } : {}),
+    ...(stringArray(item.sourceCountryCodes).length ? { sourceCountryCodes: stringArray(item.sourceCountryCodes) } : {}),
+    ...(asString(item.sourceOriginalLanguage) ? { sourceOriginalLanguage: asString(item.sourceOriginalLanguage) } : {}),
+    ...(asBoolean(item.animationClassificationPending) ? { animationClassificationPending: true } : {}),
+  };
 
   // catalog-index summaries are already normalized by the Content job. Keep
   // their client-side path deliberately shallow: no download-tree walk, no
@@ -1049,6 +1061,7 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
       ...(countryMetadata.countryLabels.length ? { countryLabels: countryMetadata.countryLabels } : {}),
       ...(countryMetadata.countryNames.length ? { countryNames: countryMetadata.countryNames } : {}),
       ...(originalLanguage ? { originalLanguage } : {}),
+      ...regionalEvidence,
       ...(collectionId ? { collectionId } : {}),
       ...(collectionNameFa ? { collectionNameFa } : {}),
       ...(collectionName ? { collectionName } : {}),
@@ -1069,6 +1082,7 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
         : {}),
       ...(declaredLanguages.length ? { availableLanguages: declaredLanguages } : {}),
       ...(summaryDownloads.length ? { downloads: summaryDownloads } : {}),
+      ...(retiredOperatorOnly && !summaryDownloads.length && !summaryStreamUrl ? { retiredOperatorOnly: true } : {}),
       ...(summaryStreamUrl ? { streamUrl: summaryStreamUrl, streamMode: 'video' as const } : {}),
       ...(type === 'series'
         ? {
@@ -1242,6 +1256,7 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
       ? { countryNames: countryMetadata.countryNames }
       : {}),
     ...(originalLanguage ? { originalLanguage } : {}),
+      ...regionalEvidence,
     ...(collectionId ? { collectionId } : {}),
     ...(collectionNameFa ? { collectionNameFa } : {}),
     ...(collectionName ? { collectionName } : {}),
@@ -1256,6 +1271,7 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
     ...(Number.isFinite(rate) ? { rate } : {}),
     access,
     ...(operatorOnly ? { operatorOnly: true } : {}),
+    ...(retiredOperatorOnly && !directFiles.length && !streamUrl ? { retiredOperatorOnly: true } : {}),
     ...(operatorAccess ? { operatorAccess } : {}),
     ...(supportedOperators.length ? { supportedOperators } : {}),
     ...(streamUrl ? { streamUrl, streamMode: 'video' as const } : {}),

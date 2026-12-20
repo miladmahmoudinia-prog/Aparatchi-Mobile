@@ -4,6 +4,7 @@ import reviewedCollectionTitles from './src/reviewedCollectionTitles.json';
 import reviewedCollectionNames from './src/reviewedCollectionNames.json';
 import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
 import { uniqueCollectionFilms } from './src/collectionMembers';
+import { catalogShelfIdentity, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
 import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
@@ -82,7 +83,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.52';
+const APP_DISPLAY_VERSION = '0.16.53';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -624,16 +625,10 @@ const isOperatorPortalUrl = (url?: string) => {
   }
 };
 
-const operatorFilesFor = (files: DownloadFile[]) =>
-  files.filter((file) => isOperatorFile(file) && isOperatorPortalUrl(file.url));
-
-const itemHasOperatorAccess = (item: CatalogItem) =>
-  Boolean(
-    item.operatorOnly ||
-    item.operatorAccess ||
-    (item.supportedOperators || []).length ||
-    (item.downloads || []).some((section) => operatorFilesFor(section.files).length > 0),
-  );
+// Legacy carrier routes are deliberately disabled. Cached files cannot make
+// the carrier badge/play button reappear after the feature's retirement.
+const operatorFilesFor = (_files: DownloadFile[]): DownloadFile[] => [];
+const itemHasOperatorAccess = (_item: CatalogItem) => false;
 
 const LANGUAGE_ORDER: MediaLanguage[] = ['dubbed', 'subtitled'];
 
@@ -1163,6 +1158,7 @@ const hasCategory = (item: CatalogItem, key: string) =>
   Boolean(item.categoryKeys?.includes(key));
 
 const isIranianItem = (item: CatalogItem) => {
+  if (catalogShelfIdentity(item).korean) return false;
   const titleText = normalizeComparableText(`${item.nameFa || ''} ${item.name || ''}`);
   if (
     String(item.id || '') === '2fa8a430-d3de-11f1-b3f6-d5747067b29a' ||
@@ -1180,22 +1176,11 @@ const isIranianItem = (item: CatalogItem) => {
   return Boolean(item.ir);
 };
 
-const hasSpecificCountry = (item: CatalogItem, code: string, originalLanguage: string) => {
-  const countryCodes = (item.countryCodes || []).map((value) => String(value).toUpperCase());
-  const language = String(item.originalLanguage || '').toLowerCase();
-  const primaryCountry = countryCodes[0] || '';
-  // Co-production credits are not a nationality shelf. When TMDB provides an
-  // original language, it is the strongest identity signal; primary country is
-  // only the fallback for old rows with no language metadata.
-  if (language) return language === originalLanguage;
-  return primaryCountry === code;
-};
-
-const isKoreanItem = (item: CatalogItem) =>
-  hasSpecificCountry(item, 'KR', 'ko');
+const isKoreanItem = (item: CatalogItem) => catalogShelfIdentity(item).korean;
 
 const INDIAN_LANGUAGES = new Set(['hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'ur']);
 const isIndianItem = (item: CatalogItem) => {
+  if (catalogShelfIdentity(item).korean) return false;
   const countryCodes = (item.countryCodes || []).map((value) => String(value).toUpperCase());
   const language = String(item.originalLanguage || '').toLowerCase();
   const primaryCountry = countryCodes[0] || '';
@@ -1203,69 +1188,14 @@ const isIndianItem = (item: CatalogItem) => {
   return INDIAN_LANGUAGES.has(language);
 };
 
-const looksLikeAnimeTitle = (item: CatalogItem) => {
-  const text = normalizeComparableText([
-    item.nameFa,
-    item.name,
-    item.contentKind || '',
-    ...(item.categoryLabels || []),
-    ...(item.categoryKeys || []),
-  ].join(' '));
-  const hasJapaneseScript = /[\u3040-\u30ff\u31f0-\u31ff]/.test(`${item.nameFa} ${item.name}`);
-  const knownAnimeFranchise = /(?:انیمه|anime|jujutsu\s*kaisen|جوجوتسو|demon\s*slayer|kimetsu|شیطان\s*کش|attack\s*on\s*titan|one\s*piece|naruto|bleach|my\s*hero\s*academia|chainsaw\s*man|spy\s*[x×]\s*family|solo\s*leveling)/i.test(text);
-  return hasJapaneseScript || knownAnimeFranchise;
-};
-
-const hasForcedLiveActionIdentity = (item: CatalogItem) => {
-  const title = normalizeComparableText([item.nameFa, item.name].join(' '));
-  return [
-    'عشق احتمالی', 'muhtemel ask', 'muhtemel aşk',
-    'خاله نسرین', 'aunt nasrin', 'ترانه های کودکانه خاله نسرین',
-  ].some((term) => title.includes(normalizeComparableText(term)));
-};
-
-const isAnimeItem = (item: CatalogItem) => {
-  if (hasForcedLiveActionIdentity(item)) return false;
-  if (Number(item.tmdbValidationVersion || 0) >= 3) {
-    return item.isAnimation === true && item.isAnime === true;
-  }
-  const animated = Boolean(
-    item.isAnimation ||
-    item.genres.some((genre) => /انیمیشن|animation|anime/i.test(genre)) ||
-    item.contentKind === 'animation-movie' ||
-    item.contentKind === 'animation-series' ||
-    hasCategory(item, 'animation-movies') ||
-    hasCategory(item, 'animation-series'),
-  );
-  if (!animated) return false;
-  return Boolean(
-    item.isAnime ||
-    item.contentKind === 'anime-movie' ||
-    item.contentKind === 'anime-series' ||
-    hasCategory(item, 'anime-movies') ||
-    hasCategory(item, 'anime-series') ||
-    item.countryCodes?.includes('JP') ||
-    item.originalLanguage === 'ja' ||
-    (item.countryLabels || []).some((value) => /ژاپن/.test(normalizeComparableText(value))) ||
-    (item.countryNames || []).some((value) => /japan/i.test(normalizeComparableText(value))) ||
-    looksLikeAnimeTitle(item)
-  );
-};
-
+const isAnimeItem = (item: CatalogItem) => catalogShelfIdentity(item).animation === 'anime';
 const isAnimatedItem = (item: CatalogItem) => {
-  if (hasForcedLiveActionIdentity(item)) return false;
-  if (Number(item.tmdbValidationVersion || 0) >= 3) return item.isAnimation === true;
-  return Boolean(
-    item.isAnimation ||
-    isAnimeItem(item) ||
-    item.contentKind === 'animation-movie' ||
-    item.contentKind === 'animation-series' ||
-    hasCategory(item, 'animation-movies') ||
-    hasCategory(item, 'animation-series')
-  );
+  const state = catalogShelfIdentity(item).animation;
+  return state === 'anime' || state === 'animation';
 };
-
-const isAnimationItem = (item: CatalogItem) => isAnimatedItem(item) && !isAnimeItem(item);
+const isAnimationItem = (item: CatalogItem) => catalogShelfIdentity(item).animation === 'animation';
+const isUnresolvedAnimatedSeries = (item: CatalogItem) =>
+  item.type === 'series' && catalogShelfIdentity(item).animation === 'pending';
 
 const mediaKindLabel = (item: CatalogItem) => {
   if (isQuranItem(item)) return 'مجموعه قرآنی';
@@ -1317,19 +1247,15 @@ const itemHasUsableContent = (item: CatalogItem) => {
   return hasDirect || hasStream;
 };
 
-const visibleLoadedContent = (loaded: LoadedContent): LoadedContent => ({
-  ...loaded,
-  // Remote/cache catalogs are already validated by the Content job. Rewalking
-  // every quality of every episode on the phone is O(all media files) and was
-  // the biggest JS-thread spike as the library grew. Keep only the cheap
-  // publication gate here; the small bundled fallback still gets the stricter
-  // legacy media validation.
-  items: (loaded.items || []).filter(
-    loaded.source === 'remote' || loaded.source === 'cache'
-      ? isSeriesPublished
-      : () => true,
-  ),
-});
+const visibleLoadedContent = (loaded: LoadedContent): LoadedContent => {
+  const original = loaded.items || [];
+  const items = original.flatMap(item => {
+    if ((loaded.source === 'remote' || loaded.source === 'cache') && !isSeriesPublished(item)) return [];
+    const visible = withoutRetiredOperator(item);
+    return visible ? [visible] : [];
+  });
+  return { ...loaded, items, peopleWorks: remapVisiblePeopleWorks(original, items, loaded.peopleWorks) };
+};
 
 // Avoid rebuilding the whole app tree every time the periodic catalog check
 // returns the exact same payload. Parsing a large catalog and replacing its
@@ -1526,6 +1452,9 @@ const filterTitle = (filter: SearchFilter) => {
 };
 
 const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
+  if (isUnresolvedAnimatedSeries(item) &&
+    ['iranian-series', 'foreign-series', 'korean-series'].includes(filter)) return false;
+
   const countryCode = countryCodeFromFilter(filter);
   if (countryCode) return Boolean(item.countryCodes?.includes(countryCode));
   const genre = genreFromFilter(filter);
@@ -1562,7 +1491,7 @@ const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
     case 'short-films': return item.contentKind === 'short-film' || hasCategory(item, 'short-films');
     case 'wildlife': return isWildlifeDocumentaryItem(item);
     case 'collections': return item.type === 'movie' && Boolean(item.collectionId);
-    case 'mobile-operator': return itemHasOperatorAccess(item);
+    case 'mobile-operator': return false;
     default: return true;
   }
 };
@@ -1588,13 +1517,38 @@ const STRICT_DYNAMIC_CATEGORY_FILTERS = new Set<SearchFilter>([
   'programs', 'kids', 'religious', 'documentaries', 'wildlife', 'collections',
 ]);
 
+const VERIFIED_SHELF_FILTERS = new Set<SearchFilter>([
+  'iranian-movies', 'foreign-movies', 'iranian-series', 'foreign-series',
+  'korean-movies', 'korean-series', 'indian-movies',
+  'anime-movies', 'anime-series', 'animation-movies', 'animation-series',
+]);
+const strictShelfMatchCache = new WeakMap<CatalogItem, Map<SearchFilter, boolean>>();
+const strictShelfMatch = (item: CatalogItem, filter: SearchFilter) => {
+  if (item.type !== (filter.endsWith('-series') ? 'series' : 'movie')) return false;
+  const identity = catalogShelfIdentity(item);
+  if (filter.startsWith('anime-')) return identity.animation === 'anime';
+  if (filter.startsWith('animation-')) return identity.animation === 'animation';
+  if (identity.animation === 'anime' || identity.animation === 'animation' ||
+    (item.type === 'series' && identity.animation === 'pending')) return false;
+  if (identity.korean !== filter.startsWith('korean-')) return false;
+  let cache = strictShelfMatchCache.get(item);
+  if (!cache) { cache = new Map(); strictShelfMatchCache.set(item, cache); }
+  const found = cache.get(filter);
+  if (found !== undefined) return found;
+  const matched = matchesCatalogFilter(item, filter);
+  cache.set(filter, matched);
+  return matched;
+};
+
 const fastCatalogFilterMatch = (item: CatalogItem, filter: SearchFilter) => {
+  if (VERIFIED_SHELF_FILTERS.has(filter)) return strictShelfMatch(item, filter);
+
   if ((filter === 'wildlife' || filter === 'documentaries') && reviewedGeneralDocs.has(item.id)) return filter === 'documentaries';
   if (filter === 'all') return true;
   if (filter === 'latest') return isLatestMovieItem(item);
   if (filter === 'movie' || filter === 'series') return matchesCatalogFilter(item, filter);
   if (filter === 'updated') return isUpdatedEpisodicItem(item);
-  if (filter === 'mobile-operator') return itemHasOperatorAccess(item);
+  if (filter === 'mobile-operator') return false;
   // These categories have enough local metadata to validate their truth. Do not
   // blindly trust stale categoryKeys: that kept Iranian series at 18 and could
   // place anime movies inside Programs.
@@ -3153,24 +3107,13 @@ function HomeStarsSectionBase({
       .map((itemId) => catalogById.get(String(itemId)))
       .filter((item): item is CatalogItem => Boolean(item));
     const matched = explicitMatched.length ? explicitMatched : personWorksFor(selected, catalog);
-    // Free and operator variants share one movie identity. Show one poster and
-    // carry the operator flag onto it instead of rendering duplicate twins.
+    // Deduplicate repeated work identities without reviving retired carrier metadata.
     const uniqueWorks = new Map<string, CatalogItem>();
     for (const item of sortForCatalogFilter(matched, 'latest')) {
       const identity = item.imdb
         ? `imdb:${String(item.imdb).toLowerCase()}`
         : `title:${normalizeComparableText(item.name || item.nameFa)}:${item.year || 0}:${item.type}`;
-      const current = uniqueWorks.get(identity);
-      if (!current) {
-        uniqueWorks.set(identity, item);
-        continue;
-      }
-      const currentOperator = itemHasOperatorAccess(current);
-      const incomingOperator = itemHasOperatorAccess(item);
-      const preferred = currentOperator && !incomingOperator ? item : current;
-      uniqueWorks.set(identity, (currentOperator || incomingOperator) && !itemHasOperatorAccess(preferred)
-        ? { ...preferred, operatorOnly: true, operatorAccess: 'stream' }
-        : preferred);
+      if (!uniqueWorks.has(identity)) uniqueWorks.set(identity, item);
     }
     return [...uniqueWorks.values()].slice(0, 18);
   }, [catalog, catalogById, selected]);
@@ -3588,7 +3531,6 @@ type HomeCatalogRow = {
 const HOME_CATALOG_ROWS: Array<Omit<HomeCatalogRow, 'items'>> = [
   { filter: 'latest', title: 'جدیدترین‌ها' },
   { filter: 'updated', title: 'به‌روزشده‌ها' },
-  { filter: 'mobile-operator', title: 'ویژه اینترنت همراه' },
   { filter: 'iranian-movies', title: 'فیلم‌های ایرانی' },
   { filter: 'foreign-movies', title: 'فیلم‌های خارجی' },
   { filter: 'iranian-series', title: 'سریال‌های ایرانی' },
@@ -3608,11 +3550,12 @@ const HOME_CATALOG_ROWS: Array<Omit<HomeCatalogRow, 'items'>> = [
 ];
 
 const summaryMatchesHomeFilter = (item: CatalogItem, filter: SearchFilter) => {
+  if (VERIFIED_SHELF_FILTERS.has(filter)) return strictShelfMatch(item, filter);
   if (filter === 'latest') return isLatestMovieItem(item);
   if (filter === 'updated') {
     return isUpdatedEpisodicItem(item);
   }
-  if (filter === 'mobile-operator') return itemHasOperatorAccess(item);
+  if (filter === 'mobile-operator') return false;
 
   // The Content job writes categoryKeys once on the server. Reading those keys
   // is intentionally O(1) compared with re-running country/genre/title
@@ -3866,7 +3809,6 @@ const CATEGORY_CARDS: CategoryCardConfig[] = [
   { filter: 'dubbed', title: 'آثار دوبله فارسی', subtitle: 'فیلم، سریال و انیمیشن دوبله فارسی', icon: 'volume-high-outline' },
   { filter: 'subtitled', title: 'آثار زیرنویس فارسی', subtitle: 'فیلم، سریال و انیمیشن با زیرنویس فارسی', icon: 'chatbox-ellipses-outline' },
   { filter: 'updated', title: 'به‌روزشده‌ها', subtitle: 'قسمت یا نسخه تازه', icon: 'refresh-outline' },
-  { filter: 'mobile-operator', title: 'ویژه اینترنت همراه', subtitle: 'محتوای اپراتوری', icon: 'phone-portrait-outline' },
   { filter: 'korean-movies', title: 'فیلم‌های کره‌ای', subtitle: 'سینمای کره جنوبی', icon: 'location-outline' },
   { filter: 'korean-series', title: 'سریال‌های کره‌ای', subtitle: 'مجموعه‌های کره جنوبی', icon: 'tv-outline' },
   { filter: 'indian-movies', title: 'فیلم‌های هندی', subtitle: 'سینمای هند', icon: 'location-outline' },
@@ -3916,7 +3858,6 @@ const relatedCategoryFilters = (filter: SearchFilter): SearchFilter[] => {
     dubbed: ['foreign-movies', 'foreign-series', 'movie'],
     subtitled: ['foreign-movies', 'foreign-series', 'movie'],
     updated: ['series', 'movie'],
-    'mobile-operator': ['movie', 'series'],
     'korean-movies': ['korean-series', 'foreign-movies'],
     'korean-series': ['korean-movies', 'foreign-series'],
     'indian-movies': ['movie'],
@@ -4778,7 +4719,6 @@ function AdvancedSearchScreen({
     { id: 'all', label: 'همه' },
     { id: 'movie', label: 'فیلم' },
     { id: 'series', label: 'سریال' },
-    { id: 'mobile-operator', label: 'ویژه همراه' },
     { id: 'dubbed', label: 'دوبله فارسی' },
     { id: 'subtitled', label: 'زیرنویس فارسی' },
   ];
@@ -7795,7 +7735,6 @@ function SideMenuModal({ visible, onClose, onBrowse, onCategories, onHome }: { v
     {
       key: 'more', title: 'بیشتر', icon: 'ellipsis-horizontal-circle-outline', children: [
         { key: 'updated', title: 'به‌روزشده‌ها', filter: 'updated', icon: 'refresh-outline' },
-        { key: 'operator', title: 'ویژه اینترنت همراه', filter: 'mobile-operator', icon: 'phone-portrait-outline' },
         { key: 'documentaries', title: 'مستندها', filter: 'documentaries', icon: 'film-outline' },
         { key: 'wildlife', title: 'حیات وحش', filter: 'wildlife', icon: 'leaf-outline' },
         { key: 'categories', title: 'همه دسته‌بندی‌ها', action: 'categories', icon: 'grid-outline' },
@@ -8841,6 +8780,7 @@ function AppContent() {
   };
 
   const openCatalogFilter = useCallback((filter: SearchFilter) => {
+    if (filter === 'mobile-operator') return;
     const state = navigationStateRef.current;
     setSearchReturnTab(state.activeTab === 'search' ? 'categories' : state.activeTab);
     setSearchReturnItem(state.selectedItem);
@@ -8882,27 +8822,10 @@ function AppContent() {
     navigateToTab(tab);
   }, [navigateToTab]);
 
-  const openOperatorAccess = async (item: CatalogItem, file: DownloadFile) => {
-    if (!isOperatorFile(file) || !isOperatorPortalUrl(file.url)) {
-      Alert.alert('پخش ویژه اینترنت همراه', 'لینک پخش این عنوان فعلاً در دسترس نیست.');
-      return;
-    }
-
-    setOperatorGateRequest({ item, file, status: 'checking' });
-
-    if (await refreshVpnState()) { setOperatorGateRequest(null); setVpnWarningVisible(true); return; }
-
-    const mobileAccess = await checkMobileOperatorAccess();
-    if (mobileAccess.status !== 'allowed') {
-      setOperatorGateRequest({ item, file, status: mobileAccess.status });
-      return;
-    }
-
+  const openOperatorAccess = async (_item: CatalogItem, _file: DownloadFile) => {
     setOperatorGateRequest(null);
-    setOperatorWebRequest({
-      title: `${item.nameFa} — ${downloadModeFor(file) === 'operator-download' ? 'دریافت ویژه همراه' : 'پخش ویژه همراه'}`,
-      url: file.url,
-    });
+    setOperatorWebRequest(null);
+    Alert.alert('لینک در دسترس نیست', 'این نوع دسترسی دیگر در منبع ارائه نمی‌شود.');
   };
 
   const openStreamInsideApp = async (

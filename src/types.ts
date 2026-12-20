@@ -87,6 +87,9 @@ export type CatalogItem = {
   countryNames?: string[];
   /** زبان اصلی عنوان، مانند fa، ko، hi یا ja. */
   originalLanguage?: string;
+  originCountryCodes?: string[];
+  sourceCountryCodes?: string[];
+  sourceOriginalLanguage?: string;
   /** شناسه پایدار کالکشن؛ هرگز از شباهت نام ساخته نمی‌شود. */
   collectionId?: string;
   collectionNameFa?: string;
@@ -105,6 +108,7 @@ export type CatalogItem = {
   rate?: number;
   access: 'free' | 'paid' | 'operator';
   operatorOnly?: boolean;
+  retiredOperatorOnly?: boolean;
   operatorAccess?: OperatorAccessKind;
   supportedOperators?: string[];
   streamUrl?: string;
@@ -158,6 +162,7 @@ export type CatalogItem = {
   categoryLabels?: string[];
   contentKind?: string;
   isAnimation?: boolean;
+  animationClassificationPending?: boolean;
   /** انیمهٔ ژاپنی؛ از انیمیشن عمومی جدا نمایش داده می‌شود. */
   isAnime?: boolean;
   isTalkShow?: boolean;

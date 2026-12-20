@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {catalogShelfIdentity, isKoreanIdentity, animationShelfState, withoutRetiredOperator, remapVisiblePeopleWorks} from '../../src/catalogShelfPolicy.ts';
+const series={id:'series',type:'series',name:'Example',nameFa:'نمونه',year:2022,genres:[],categoryKeys:['series','foreign-series'],access:'free'};
+const normal={id:'normal',quality:'720',url:'https://example.com/movie.mp4',mode:'download'};
+const carrier={id:'carrier',quality:'720',url:'https://example.com/portal',mode:'operator-play',operatorOnly:true};
+test('remove retired editions and portal-only rows while preserving direct ordinary media',()=>{
+  assert.equal(withoutRetiredOperator({...series,id:'series--operator'}),null);
+  assert.equal(withoutRetiredOperator({...series,downloads:[{files:[carrier]}]}),null);
+  assert.equal(withoutRetiredOperator({...series,retiredOperatorOnly:true}),null);
+  const mixed=withoutRetiredOperator({...series,access:'operator',operatorOnly:true,categoryKeys:['series','mobile-operator'],downloads:[{files:[normal,carrier]}]});
+  assert.equal(mixed.access,'free');
+  assert.equal(mixed.operatorOnly,false);
+  assert.deepEqual(mixed.downloads[0].files,[normal]);
+  assert.deepEqual(mixed.categoryKeys,['series']);
+  assert.deepEqual(withoutRetiredOperator({...series,categoryKeys:['series','mobile-operator']}).categoryKeys,['series']);
+});
+test('old numeric actor index still points to correct works after retired row removed',()=>{
+  const retired={...series,id:'retired--operator'};
+  const other={...series,id:'next'};
+  assert.deepEqual(remapVisiblePeopleWorks([series,retired,other],[series,other],{person:[1,2,0,'next']}),{person:['next','series']});
+});
+test('Rookie Cops and independent Korean production evidence override stale foreign shelf',()=>{
+  assert.equal(isKoreanIdentity({...series,name:'Rookie Cops',countryCodes:['US'],originalLanguage:'en',tmdbValidationVersion:7}),true);
+  assert.equal(isKoreanIdentity({...series,nameFa:'پلیس‌های تازه‌کار'}),true);
+  assert.equal(isKoreanIdentity({...series,originalLanguage:'ko-KR'}),true);
+  assert.equal(isKoreanIdentity({...series,originCountryCodes:['KR']}),true);
+  assert.equal(isKoreanIdentity({...series,sourceOriginalLanguage:'ko'}),true);
+  assert.equal(isKoreanIdentity({...series,countryNames:['South Korea']}),true);
+  assert.equal(isKoreanIdentity({...series,originalLanguage:'en',countryCodes:['US','KR'],tmdbValidationVersion:7,sourceOriginalLanguage:'ko',categoryKeys:['korean-series']}),false);
+  assert.equal(isKoreanIdentity({...series,name:'Rookie Cops',year:2013}),false);
+});
+test('verified animation and anime are not foreign series; ambiguous tags do not establish animation',()=>{
+  assert.equal(catalogShelfIdentity({...series,isAnimation:true,tmdbValidationVersion:7}).animation,'animation');
+  assert.equal(animationShelfState({...series,isAnimation:true,categoryKeys:['animation-series','foreign-series']}),'animation');
+  assert.equal(animationShelfState({...series,categoryKeys:['anime-series','foreign-series'],contentKind:'anime-series'}),'anime');
+  assert.equal(animationShelfState({...series,genres:['Animation']}),'pending');
+  assert.equal(animationShelfState({...series,animationClassificationPending:true}),'pending');
+  assert.equal(animationShelfState({...series,genres:['Animation'],tmdbValidationVersion:7,isAnimation:false}),'live');
+  assert.equal(animationShelfState({...series,categoryKeys:['animation-series'],contentKind:'animation-series',tmdbValidationVersion:7,isAnimation:false}),'pending');
+  assert.equal(animationShelfState({...series,name:'Rookie Cops',isAnimation:true,tmdbValidationVersion:7}),'live');
+});
+test('home and category paging use the same policy; old operator entry points are hidden',()=>{
+  const app=fs.readFileSync('App.tsx','utf8');
+  assert.equal((app.match(/if \(VERIFIED_SHELF_FILTERS\.has\(filter\)\) return strictShelfMatch\(item, filter\);/g)||[]).length,2);
+  assert.match(app,/if \(identity\.korean !== filter\.startsWith\('korean-'\)\) return false/);
+  assert.doesNotMatch(app,/\{\s*filter:\s*'mobile-operator'/);
+  assert.match(app,/const visible = withoutRetiredOperator\(item\);/);
+  assert.match(app,/case 'mobile-operator': return false/);
+  assert.match(fs.readFileSync('src/contentService.ts','utf8'),/requestedMode\.startsWith\('operator-'\).*return null/);
+});

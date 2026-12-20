@@ -12,7 +12,6 @@ export const CATEGORY_COVERS: Record<string, number> = {
   'dubbed': require('../assets/category-posters/dubbed.jpg'),
   'subtitled': require('../assets/category-posters/subtitled.jpg'),
   'updated': require('../assets/category-posters/updated.jpg'),
-  'mobile-operator': require('../assets/category-posters/mobile-operator.jpg'),
   'korean-movies': require('../assets/category-posters/korean-movies.jpg'),
   'korean-series': require('../assets/category-posters/korean-series.jpg'),
   'indian-movies': require('../assets/category-posters/indian-movies.jpg'),

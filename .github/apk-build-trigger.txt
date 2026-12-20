@@ -1,1 +1,1 @@
-0.16.52 build 83: native retained scroll and unique films per collection
+0.16.53 build 84: retire mobile operator and verify strict regional shelves

@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - 'App.tsx'
+      - 'src/catalogShelfPolicy.ts'
+      - 'scripts/tests/strict-shelf-policy-v53.test.mjs'
       - 'src/contentService.ts'
       - 'app.json'
       - 'src/catalogStartup.json'
@@ -42,7 +44,7 @@ jobs:
           scripts/tests/device-startup-detail-stability-v32.test.mjs
           scripts/tests/instant-startup-cache-v41.test.mjs
           scripts/tests/complete-startup-catalog-v42.test.mjs
-          scripts/tests/cooperative-catalog.test.mjs scripts/tests/artwork-detail-latency.test.mjs scripts/tests/detail-preview-scroll.test.mjs scripts/tests/home-scroll-collection-v51.test.mjs scripts/tests/collection-scroll-restore-v29.test.mjs scripts/tests/unique-collection-films-v52.test.mjs
+          scripts/tests/cooperative-catalog.test.mjs scripts/tests/artwork-detail-latency.test.mjs scripts/tests/detail-preview-scroll.test.mjs scripts/tests/home-scroll-collection-v51.test.mjs scripts/tests/collection-scroll-restore-v29.test.mjs scripts/tests/unique-collection-films-v52.test.mjs scripts/tests/strict-shelf-policy-v53.test.mjs
       - name: Materialize the actual Metro source
         run: node -e "const fs=require('node:fs'); const {applyMobileSourcePatches}=require('./scripts/mobile-source-patches.cjs'); fs.writeFileSync('App.tsx',applyMobileSourcePatches(fs.readFileSync('App.tsx','utf8')));"
       - name: Typecheck actual Metro source
@@ -55,5 +57,5 @@ jobs:
           scripts/tests/device-startup-detail-stability-v32.test.mjs
           scripts/tests/instant-startup-cache-v41.test.mjs
           scripts/tests/complete-startup-catalog-v42.test.mjs
-          scripts/tests/cooperative-catalog.test.mjs scripts/tests/artwork-detail-latency.test.mjs scripts/tests/detail-preview-scroll.test.mjs scripts/tests/home-scroll-collection-v51.test.mjs scripts/tests/collection-scroll-restore-v29.test.mjs scripts/tests/unique-collection-films-v52.test.mjs
+          scripts/tests/cooperative-catalog.test.mjs scripts/tests/artwork-detail-latency.test.mjs scripts/tests/detail-preview-scroll.test.mjs scripts/tests/home-scroll-collection-v51.test.mjs scripts/tests/collection-scroll-restore-v29.test.mjs scripts/tests/unique-collection-films-v52.test.mjs scripts/tests/strict-shelf-policy-v53.test.mjs
 
