@@ -1,7 +1,9 @@
 declare const require: (assetPath: string) => number;
 
 import reviewedCollectionTitles from './src/reviewedCollectionTitles.json';
-import { markCatalogInteraction, commitCatalogWhenIdle } from './src/catalogInteraction';
+import reviewedCollectionNames from './src/reviewedCollectionNames.json';
+import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
+import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import * as Network from 'expo-network';
@@ -79,7 +81,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.50';
+const APP_DISPLAY_VERSION = '0.16.51';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -135,62 +137,9 @@ function useCatalogGridColumns(listKey: string): [2 | 4, (count: 2 | 4) => void]
 
 const hasPersianScript = (value?: string | null) => /[\u0600-\u06FF]/.test(String(value || ''));
 
-// TMDB's Persian collection field sometimes contains a phonetic rendering of
-// the English phrase (for example "دِ نوت جوب") rather than the established
-// Persian franchise name. These stable collection ids keep the UI accurate
-// while individual movie titles continue to come only from item.nameFa.
-const VERIFIED_COLLECTION_TITLES_FA: Record<string, string> = {
-  'tmdb:1281901': 'دختر توت‌فرنگی در شهر بزرگ',
-  'tmdb:334996': 'پسر بتمن',
-  'tmdb:897238': 'دفتر خاطرات یک بچه بی‌عرضه',
-  'tmdb:920054': 'برادران فراری',
-  'tmdb:1037353': 'کارآگاه نایت',
-  'tmdb:489724': 'ترول‌ها',
-  'tmdb:89137': 'مربی اژدها',
-  'tmdb:304': 'یاران اوشن',
-  'tmdb:10919': 'طالع نحس',
-  'tmdb:1376905': 'دوستان قطبی',
-  'tmdb:148065': 'دورایمون',
-  'tmdb:1022790': 'درون و بیرون',
-  'tmdb:1004630': 'لگو جنگ ستارگان',
-  'tmdb:593251': 'مرگ سوپرمن',
-  'tmdb:1139039': 'وحشت در بیابان مرتفع',
-  'tmdb:1196403': 'کد ۸',
-  'tmdb:713330': 'جابه‌جایی شاهزاده',
-  'tmdb:464308': 'عملیات آجیلی',
-  'tmdb:954596': 'سه‌گانه روز ملی',
-  'tmdb:1434561': 'سوپر ماریو',
-  'tmdb:1186471': 'کریسمس تو یا من',
-  'tmdb:1043070': 'خانواده کلاوس',
-  'tmdb:1010712': 'کیمیاگر تمام‌فلزی',
-};
-
-// Repair only observed bad labels; a newer editorial translation still wins.
-const REVIEWED_COLLECTION_LABELS: Record<string, [string, string]> = {
-  '334996': ['سون آو باتمان', 'پسر بتمن'],
-  '374930': ['سناو کوئین', 'ملکه برفی'],
-  '593251': ['دِ دث آو سوپرمان', 'مرگ سوپرمن'],
-  '1068899': ['فیست آو فری', 'مشت خشم'],
-  '945984': ['۱ ام لجند', 'من افسانه‌ام'],
-  '153948': ['بهست آو دِ بهست', 'بهترینِ بهترین‌ها'],
-  '1618054': ['ویش دراگون', 'اژدهای آرزوها'],
-  '809185': ['ارمی آو دِ دید', 'ارتش مردگان'],
-  '86116': ['دث ریس (۲۰۰۸)', 'مسابقه مرگ (۲۰۰۸)'],
-  '434533': ['دث ریس', 'مسابقه مرگ (۱۹۷۵)'],
-  '173710': ['پلانهت آو دِ اپهس (رهبوت)', 'سیاره میمون‌ها (بازراه‌اندازی)'],
-  '101471': ['دِ رهترن آو دِ لیوینگ دید', 'بازگشت مردگان زنده'],
-  '651960': ['دث بهلل', 'زنگ مرگ'],
-  '97237': ['فاکهس آو دث', 'چهره‌های مرگ'],
-};
-
-const localizedCollectionTitleFa = (collectionId: string | undefined, members: CatalogItem[]) => {
-  const key = String(collectionId || '').trim().replace(/^collection:/i, '');
-  if (Object.prototype.hasOwnProperty.call(reviewedCollectionTitles, key)) {
-    return (reviewedCollectionTitles as Record<string, string>)[key];
-  }
-  // No guessed translation or member-title substitution for unreviewed collections.
-  return members.find(member => member.collectionName?.trim())?.collectionName?.trim() || 'مجموعه فیلم‌ها';
-};
+// Both the collection folder and movie detail share the exact same resolver.
+const localizedCollectionLabels = (collectionId: string | undefined, members: CatalogItem[]) =>
+  resolveCollectionLabels(collectionId, members, reviewedCollectionTitles, reviewedCollectionNames);
 
 type CatalogDeepLink = {
   id: string;
@@ -1188,6 +1137,7 @@ const catalogItemTimestamp = (item: CatalogItem) => {
   // meaningful timestamp when the label is a real episode addition and the
   // newest upstream episode timestamp is contemporaneous with Aparatchi's first
   // discovery. Metadata/TMDB/sync timestamps never participate in ordering.
+  if (item.type === 'movie') return Date.parse(item.firstSeenAt || item.sourceCreatedAt || item.createdAt || '') || 0;
   const firstSeenTimestamp = Date.parse(item.firstSeenAt || '') || 0;
   const newestEpisodeSourceTimestamp = (item.downloads || []).reduce((latest, group) => {
     if (!(Number(group.episodeNumber || 0) > 0)) return latest;
@@ -1618,7 +1568,8 @@ const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
 };
 
 const sortForCatalogFilter = (items: CatalogItem[], _filter: SearchFilter) => {
-  return [...items].sort((a, b) => catalogItemTimestamp(b) - catalogItemTimestamp(a));
+  return items.map(item => ({ item, timestamp: catalogItemTimestamp(item) }))
+    .sort((a, b) => b.timestamp - a.timestamp).map(entry => entry.item);
 };
 
 
@@ -1697,7 +1648,7 @@ const collectionMembersFor = (item: CatalogItem, catalog: CatalogItem[]) => {
   return catalog
     .filter((candidate) =>
       candidate.type === 'movie' &&
-      candidate.collectionId === item.collectionId,
+      canonicalCollectionId(candidate.collectionId) === canonicalCollectionId(item.collectionId),
     )
     .sort((a, b) => {
       const aOrder = Number(a.collectionOrder || 0);
@@ -1918,7 +1869,7 @@ const deriveFeaturedPeople = (catalog: CatalogItem[]): FeaturedPerson[] => {
 // Share the first successful URL across recycled cards in this session. Native
 // memory/disk caching then serves the same URL on Home, grids and Detail.
 const successfulArtworkUrls = new Map<string, string>();
-const useArtworkSources = (input: string[]) => {
+const useArtworkSources = (input: string[], deferSpeculative = false) => {
   const identity = input.join('|');
   const candidates = useMemo(() => {
     const winner = successfulArtworkUrls.get(identity);
@@ -1933,13 +1884,21 @@ const useArtworkSources = (input: string[]) => {
     if (current.winner || current.hedged || candidates.length < 2) return;
     // Keep the slow request alive: a second route can win without repeatedly
     // cancelling image downloads on a slow connection. At most two per image.
-    const timer = setTimeout(() => setState((previous) => {
-      if (identityRef.current !== identity) return previous;
-      const next = previous.identity === identity ? previous : { identity, failed: [], winner: '', hedged: false };
-      return { ...next, hedged: true };
-    }), 700);
+    let timer: ReturnType<typeof setTimeout>;
+    const hedge = () => {
+      if (deferSpeculative && isCatalogInteractionActive()) {
+        timer = setTimeout(hedge, 250);
+        return;
+      }
+      setState((previous) => {
+        if (identityRef.current !== identity) return previous;
+        const next = previous.identity === identity ? previous : { identity, failed: [], winner: '', hedged: false };
+        return { ...next, hedged: true };
+      });
+    };
+    timer = setTimeout(hedge, 700);
     return () => clearTimeout(timer);
-  }, [identity, current.winner, current.hedged, candidates.length]);
+  }, [identity, current.winner, current.hedged, candidates.length, deferSpeculative]);
   const spare = sources[1];
   const hasAlternative = candidates.some(url => !current.failed.includes(url) && !sources.includes(url));
   useEffect(() => {
@@ -1993,6 +1952,7 @@ const CatalogArtwork = memo(function CatalogArtwork({
   contentFit = 'cover',
   transition = 160,
   imageKind = 'poster',
+  deferSpeculative = false,
 }: {
   primary?: string;
   fallback?: string;
@@ -2003,6 +1963,7 @@ const CatalogArtwork = memo(function CatalogArtwork({
   contentFit?: 'cover' | 'contain';
   transition?: number;
   imageKind?: 'poster' | 'backdrop';
+  deferSpeculative?: boolean;
 }) {
   const candidates = useMemo(() => {
     const preferred = catalogArtworkCandidates(fallback, imageKind);
@@ -2010,7 +1971,7 @@ const CatalogArtwork = memo(function CatalogArtwork({
     // Race independent artwork before trying multiple sizes of the same file.
     return [...new Set([...preferred.slice(0, 1), ...alternate.slice(0, 1), ...preferred, ...alternate])];
   }, [fallback, imageKind, primary]);
-  const { sources, finish } = useArtworkSources(candidates);
+  const { sources, finish } = useArtworkSources(candidates, deferSpeculative);
 
   return (
     <View style={[style, styles.catalogArtworkContainer]}>
@@ -2046,7 +2007,7 @@ const CatalogArtwork = memo(function CatalogArtwork({
           style={StyleSheet.absoluteFill}
           contentFit={contentFit}
           cachePolicy="memory-disk"
-          priority={transition === 0 ? 'high' : 'normal'}
+          priority={transition === 0 && !deferSpeculative ? 'high' : 'normal'}
           transition={transition}
           recyclingKey={String(primary || fallback || remoteUrl)}
           onLoad={() => finish(remoteUrl, true)}
@@ -2226,7 +2187,7 @@ function HeroSlide({
             ) : null}
           </View>
         </View>
-        <Pressable onPressIn={() => warmDetailArtwork(item)} onPress={onOpen} hitSlop={8} style={styles.primaryButton}>
+        <Pressable onPress={() => { onOpen(); warmDetailArtwork(item); }} hitSlop={8} style={styles.primaryButton}>
           <Ionicons name="play" color="#fff" size={18} />
           <Text style={styles.primaryButtonText}>مشاهده و دریافت</Text>
         </Pressable>
@@ -2239,10 +2200,12 @@ function HeroSlider({
   items,
   onOpen,
   isActive = true,
+  canAutoAdvance,
 }: {
   items: CatalogItem[];
   onOpen: (item: CatalogItem) => void;
   isActive?: boolean;
+  canAutoAdvance?: () => boolean;
 }) {
   const safeItems = useMemo(() => items.slice(0, 5), [items]);
   const loopItems = useMemo(() => {
@@ -2271,13 +2234,7 @@ function HeroSlider({
     return () => cancelAnimationFrame(frame);
   }, [jumpToPhysicalIndex, sliderKey, safeItems.length]);
 
-  useEffect(() => {
-    const urls = safeItems
-      .slice(0, 3)
-      .map((item) => catalogArtworkCandidates(item.backdropFallback || item.backdrop || item.poster, 'backdrop')[0])
-      .filter((url): url is string => Boolean(isSafeHttpUrl(url)));
-    if (urls.length) void Image.prefetch(urls).catch(() => undefined);
-  }, [safeItems]);
+
 
   const settlePhysicalIndex = useCallback((rawIndex: number) => {
     if (safeItems.length <= 1) {
@@ -2308,11 +2265,11 @@ function HeroSlider({
   useEffect(() => {
     if (safeItems.length <= 1) return undefined;
     const timer = setInterval(() => {
-      if (!isActive || draggingRef.current || Date.now() < pauseUntilRef.current) return;
+      if (!isActive || (canAutoAdvance && !canAutoAdvance()) || isCatalogInteractionActive() || draggingRef.current || Date.now() < pauseUntilRef.current) return;
       jumpToPhysicalIndex(physicalIndexRef.current + 1, true);
     }, 5200);
     return () => clearInterval(timer);
-  }, [isActive, jumpToPhysicalIndex, safeItems.length]);
+  }, [isActive, canAutoAdvance, jumpToPhysicalIndex, safeItems.length]);
 
   if (!safeItems.length) return null;
 
@@ -2765,8 +2722,7 @@ const PosterCard = memo(function PosterCard({
 
   return (
     <Pressable
-      onPress={onOpen}
-      onPressIn={() => warmDetailArtwork(item)}
+      onPress={() => { onOpen(); warmDetailArtwork(item); }}
       unstable_pressDelay={0}
       hitSlop={12}
       pressRetentionOffset={{ top: 24, right: 24, bottom: 24, left: 24 }}
@@ -2780,7 +2736,8 @@ const PosterCard = memo(function PosterCard({
           localFallback={localArtworkForItem(item)}
           style={styles.posterImage}
           contentFit="cover"
-          transition={160}
+          transition={0}
+          deferSpeculative
         />
         <LinearGradient colors={['transparent', 'rgba(7,9,12,0.88)']} style={styles.posterGradient} />
         {posterBadges.length ? (
@@ -2840,11 +2797,7 @@ function MovieCollectionSection({
 }) {
   const members = collectionMembersFor(item, catalog);
   if (members.length < 2) return null;
-  const rawCollectionEn = String(item.collectionName || '').trim();
-  const collectionTitleFa = localizedCollectionTitleFa(item.collectionId, members);
-  const collectionTitleEn = rawCollectionEn && !hasPersianScript(rawCollectionEn)
-    ? rawCollectionEn
-    : '';
+  const { titleFa: collectionTitleFa, titleEn: collectionTitleEn } = localizedCollectionLabels(item.collectionId, members);
 
   return (
     <View style={styles.collectionSection}>
@@ -3083,7 +3036,8 @@ const StarWorkPosterCard = memo(function StarWorkPosterCard({
           localFallback={localArtworkForItem(item)}
           style={styles.starWorkPoster}
           imageKind="poster"
-          transition={160}
+          transition={0}
+          deferSpeculative
         />
         {operator ? (
           <View pointerEvents="none" style={styles.starWorkOperatorBadge}>
@@ -3095,6 +3049,9 @@ const StarWorkPosterCard = memo(function StarWorkPosterCard({
     </Pressable>
   );
 });
+
+const homeStarsCache = new WeakMap<CatalogItem[], WeakMap<FeaturedPerson[], FeaturedPerson[]>>();
+const EMPTY_FEATURED_PEOPLE: FeaturedPerson[] = [];
 
 function HomeStarsSectionBase({
   people,
@@ -3110,6 +3067,8 @@ function HomeStarsSectionBase({
     [catalog],
   );
   const resolvedPeople = useMemo(() => {
+    const cached = homeStarsCache.get(catalog)?.get(people);
+    if (cached) return cached;
     const merged = new Map<string, FeaturedPerson>();
     const explicitPriority = new Map<string, number>();
     people.forEach((person, index) => {
@@ -3120,6 +3079,25 @@ function HomeStarsSectionBase({
     });
 
     const starCandidates = people.length ? people : deriveFeaturedPeople(catalog);
+    const missingIdentityKeys = new Set<string>();
+    const fallbackWorkIds = new Map<string, Set<string>>();
+    const keysFor = (person: CatalogPerson) => [...personWorkKeysFor(person), ...(person.id ? [`id:${person.id}`] : [])];
+    for (const person of starCandidates) {
+      if (!(person.itemIds || []).some(id => catalogById.has(String(id)))) {
+        for (const key of keysFor(person)) missingIdentityKeys.add(key);
+      }
+    }
+    if (missingIdentityKeys.size) {
+      // One reverse scan instead of one full scan + sort for every stale star.
+      for (const item of catalog) for (const cast of item.people || []) {
+        for (const key of keysFor(cast)) {
+          if (!missingIdentityKeys.has(key)) continue;
+          let ids = fallbackWorkIds.get(key);
+          if (!ids) { ids = new Set(); fallbackWorkIds.set(key, ids); }
+          ids.add(item.id);
+        }
+      }
+    }
     for (const person of starCandidates) {
       if (person.role !== 'actor' || !personName(person)) continue;
       const key = person.tmdbId
@@ -3131,7 +3109,7 @@ function HomeStarsSectionBase({
       // This avoids dozens of full-catalog passes every time the stars shelf mounts.
       const matchedIds = explicitMatches.length
         ? explicitMatches
-        : personWorksFor(person, catalog).map((item) => item.id);
+        : [...new Set(keysFor(person).flatMap(key => [...(fallbackWorkIds.get(key) || [])]))];
       if (!matchedIds.length) continue;
       const current = merged.get(key);
       const knownPortrait = !isSafeHttpUrl(person.image)
@@ -3151,7 +3129,7 @@ function HomeStarsSectionBase({
       };
       merged.set(key, next);
     }
-    return [...merged.entries()]
+    const resolved = [...merged.entries()]
       .sort(([aKey, a], [bKey, b]) => {
         const aExplicit = explicitPriority.has(aKey);
         const bExplicit = explicitPriority.has(bKey);
@@ -3163,6 +3141,10 @@ function HomeStarsSectionBase({
       })
       .map(([, person]) => person)
       .slice(0, 60);
+    let byPeople = homeStarsCache.get(catalog);
+    if (!byPeople) { byPeople = new WeakMap(); homeStarsCache.set(catalog, byPeople); }
+    byPeople.set(people, resolved);
+    return resolved;
   }, [catalog, catalogById, people]);
   const [selectedId, setSelectedId] = useState('');
 
@@ -3653,35 +3635,30 @@ const summaryMatchesHomeFilter = (item: CatalogItem, filter: SearchFilter) => {
 const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
   const buckets = new Map<SearchFilter, CatalogItem[]>();
   for (const row of HOME_CATALOG_ROWS) buckets.set(row.filter, []);
-
-  const latestMovies: CatalogItem[] = [];
-  const updatedCandidates: CatalogItem[] = [];
+  type Scored = { item: CatalogItem; timestamp: number };
+  const latest: Scored[] = [];
+  const updated: Scored[] = [];
+  const keepTopTen = (list: Scored[], item: CatalogItem) => {
+    const timestamp = catalogItemTimestamp(item);
+    const index = list.findIndex(entry => timestamp > entry.timestamp);
+    if (index >= 0) list.splice(index, 0, { item, timestamp });
+    else if (list.length < 10) list.push({ item, timestamp });
+    if (list.length > 10) list.pop();
+  };
+  const categoryRows = HOME_CATALOG_ROWS.filter(row => row.filter !== 'latest' && row.filter !== 'updated');
+  // Never sort thousands of archive rows or recompute their dates inside a comparator.
   for (const item of catalog) {
-    for (const row of HOME_CATALOG_ROWS) {
+    if (isLatestMovieItem(item)) keepTopTen(latest, item);
+    if (isUpdatedEpisodicItem(item)) keepTopTen(updated, item);
+    for (const row of categoryRows) {
       const bucket = buckets.get(row.filter)!;
-      if (row.filter === 'latest') {
-        if (isLatestMovieItem(item)) latestMovies.push(item);
-        continue;
-      }
-      if (row.filter === 'updated') {
-        if (summaryMatchesHomeFilter(item, row.filter)) updatedCandidates.push(item);
-        continue;
-      }
-      if (bucket.length >= 10) continue;
-      if (summaryMatchesHomeFilter(item, row.filter)) bucket.push(item);
+      if (bucket.length < 10 && summaryMatchesHomeFilter(item, row.filter)) bucket.push(item);
     }
   }
-
-  buckets.set('latest', sortForCatalogFilter(latestMovies, 'latest').slice(0, 10));
-  updatedCandidates
-    .sort((a, b) => catalogItemTimestamp(b) - catalogItemTimestamp(a))
-    .slice(0, 10)
-    .forEach((item) => buckets.get('updated')!.push(item));
-
-  // Repetition across different shelves is intentional: one title can be new,
-  // recently updated and a member of its own category. Free and operator
-  // editions are also distinct access choices and must both remain visible.
-  return HOME_CATALOG_ROWS.map((row) => ({ ...row, items: buckets.get(row.filter) || [] }));
+  buckets.set('latest', latest.map(entry => entry.item));
+  buckets.set('updated', updated.map(entry => entry.item));
+  // Repetition across different shelves is intentional; operator variants remain distinct.
+  return HOME_CATALOG_ROWS.map(row => ({ ...row, items: buckets.get(row.filter) || [] }));
 };
 
 const HomeCatalogSection = memo(function HomeCatalogSection({
@@ -3742,6 +3719,8 @@ const HomeScreen = memo(function HomeScreen({
   contentOffline: boolean;
 }) {
   const listRef = useRef<FlatList<HomeCatalogRow>>(null);
+  const visibleOffsetRef = useRef(initialScrollOffset);
+  const canAutoAdvance = useCallback(() => visibleOffsetRef.current < 420 && !isCatalogInteractionActive(), []);
   // One linear pass builds every Home preview. Previously each visible section
   // filtered and sorted the complete catalog independently, which multiplied
   // startup work as the archive grew and blocked taps on the JS thread.
@@ -3781,7 +3760,7 @@ const HomeScreen = memo(function HomeScreen({
 
   const homeHeader = useMemo(() => (
     <>
-      <HeroSlider items={newest.slice(0, 5)} onOpen={onOpen} isActive={isActive} />
+      <HeroSlider items={newest} onOpen={onOpen} isActive={isActive} canAutoAdvance={canAutoAdvance} />
       <ImdbTop100Section
         ranking={imdbTop100}
         catalog={catalog}
@@ -3798,7 +3777,7 @@ const HomeScreen = memo(function HomeScreen({
         />
       ))}
     </>
-  ), [catalog, eagerRows, featuredPeople, imdbTop100, isActive, newest, onBrowse, onOpen]);
+  ), [catalog, eagerRows, featuredPeople, imdbTop100, isActive, newest, onBrowse, onOpen, canAutoAdvance]);
 
   const renderHomeRow = useCallback(({ item: row }: { item: HomeCatalogRow }) => (
     <HomeCatalogSection
@@ -3812,7 +3791,8 @@ const HomeScreen = memo(function HomeScreen({
 
   const rememberVisibleOffset = useCallback((event: any) => {
     markCatalogInteraction();
-    onScrollOffset(event.nativeEvent.contentOffset.y);
+    visibleOffsetRef.current = Math.max(0, event.nativeEvent.contentOffset.y);
+    onScrollOffset(visibleOffsetRef.current);
   }, [onScrollOffset]);
 
   if (!catalog.length) {
@@ -3860,11 +3840,12 @@ const HomeScreen = memo(function HomeScreen({
         contentContainerStyle={styles.homeContent}
         showsVerticalScrollIndicator={false}
         initialNumToRender={4}
-        maxToRenderPerBatch={1}
-        updateCellsBatchingPeriod={48}
-        windowSize={4}
+        maxToRenderPerBatch={2}
+        updateCellsBatchingPeriod={32}
+        windowSize={5}
         removeClippedSubviews={false}
         keyboardShouldPersistTaps="always"
+        onScrollBeginDrag={markCatalogInteraction}
         onScroll={rememberVisibleOffset}
         scrollEventThrottle={80}
         onScrollEndDrag={rememberVisibleOffset}
@@ -4453,9 +4434,11 @@ const collectionGroupsForCatalog = (catalog: CatalogItem[]): CatalogCollectionGr
   const byCollection = new Map<string, CatalogItem[]>();
   for (const item of catalog) {
     if (item.type !== 'movie' || !item.collectionId) continue;
-    const current = byCollection.get(item.collectionId) || [];
+    const id = canonicalCollectionId(item.collectionId);
+    if (!id) continue;
+    const current = byCollection.get(id) || [];
     current.push(item);
-    byCollection.set(item.collectionId, current);
+    byCollection.set(id, current);
   }
   return [...byCollection.entries()]
     .map(([id, rawMembers]) => {
@@ -4467,9 +4450,7 @@ const collectionGroupsForCatalog = (catalog: CatalogItem[]): CatalogCollectionGr
         return a.id.localeCompare(b.id);
       });
       const first = members[0];
-      const rawEn = String(first?.collectionName || '').trim();
-      const titleFa = localizedCollectionTitleFa(id, members);
-      const titleEn = rawEn && rawEn !== titleFa && !hasPersianScript(rawEn) ? rawEn : '';
+      const { titleFa, titleEn } = localizedCollectionLabels(id, members);
       return {
         id,
         titleFa,
@@ -8288,7 +8269,7 @@ function AppContent() {
       // The first usable catalog must be committed before the startup cover is
       // dismissed. Deferring this initial render could briefly expose the false
       // "catalog is empty" screen. Only later background refreshes are non-urgent.
-      if (initialLoad || force || !hadVisibleCatalog) setContent(visibleContent);
+      if (initialLoad || !hadVisibleCatalog || (force && !options.silent)) setContent(visibleContent);
       else commitCatalogWhenIdle(() => {
         if (contentRef.current === visibleContent) startTransition(() => setContent(visibleContent));
       });
@@ -9473,7 +9454,7 @@ function AppContent() {
           <HomeScreen
             catalog={content.items}
             imdbTop100={content.imdbTop100}
-            featuredPeople={content.featuredPeople || []}
+            featuredPeople={content.featuredPeople || EMPTY_FEATURED_PEOPLE}
             onReloadContent={reloadHomeContent}
             onOpen={openRootDetail}
             onBrowse={openCatalogFilter}

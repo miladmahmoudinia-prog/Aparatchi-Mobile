@@ -31,7 +31,8 @@ test('poster navigation commits before catalog-wide secondary sections', () => {
   assert.ok(detail.includes('InteractionManager.runAfterInteractions(() => setSecondaryDetailReady(true))'));
   assert.ok(detail.includes('{secondaryDetailReady ? ('));
   assert.ok(detail.indexOf('<PeopleSection item={item}') < detail.indexOf('{secondaryDetailReady ? ('), 'cast preview must not wait for secondary work');
-  assert.ok(app.includes('onPressIn={() => warmDetailArtwork(item)}'));
+  assert.ok(app.includes('onPress={() => { onOpen(); warmDetailArtwork(item); }}'));
+  assert.ok(!app.includes('onPressIn={() => warmDetailArtwork(item)}'));
 });
 
 test('detail loader tries the exact content-addressed shard before stable recovery', () => {

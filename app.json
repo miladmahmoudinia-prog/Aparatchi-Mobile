@@ -3,7 +3,7 @@
     "name": "آپاراتچی",
     "slug": "aparatchi-mobile",
     "scheme": "aparatchi",
-    "version": "0.16.50",
+    "version": "0.16.51",
     "orientation": "default",
     "icon": "./assets/aparatchi-app-icon-white.png",
     "userInterfaceStyle": "dark",
@@ -21,7 +21,7 @@
       "package": "com.aparatchi.mobile",
       "icon": "./assets/aparatchi-app-icon-white.png",
       "predictiveBackGestureEnabled": false,
-      "versionCode": 81,
+      "versionCode": 82,
       "permissions": [
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.RECEIVE_BOOT_COMPLETED"

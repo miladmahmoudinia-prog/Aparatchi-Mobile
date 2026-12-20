@@ -4,6 +4,7 @@ let lastInteraction = 0;
 let pending: (() => void) | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 export const markCatalogInteraction = () => { lastInteraction = Date.now(); };
+export const isCatalogInteractionActive = () => Date.now() - lastInteraction < 500;
 export const commitCatalogWhenIdle = (commit: () => void) => {
   pending = commit;
   if (timer) clearTimeout(timer);

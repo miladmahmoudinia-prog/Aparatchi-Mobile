@@ -36,15 +36,18 @@ test('failed replacement releases retry lock', async () => {
   assert.equal(h.calls.filter(x => x[0] === 'replace').length, 2);
   assert.ok(h.calls.some(x => x[0] === 'error' && x[1]));
 });
-const collectionBody = app.split('const localizedCollectionTitleFa = (')[1].split(') => {')[1].split('\n};')[0];
+const { stripTypeScriptTypes } = await import('node:module');
+const resolveCollectionLabels = vm.runInNewContext(stripTypeScriptTypes(readFileSync(new URL('../../src/collectionTitles.ts', import.meta.url),'utf8').replace(/^export /gm,''))+';resolveCollectionLabels');
 const registry = JSON.parse(readFileSync(new URL('../../src/reviewedCollectionTitles.json', import.meta.url)));
-const title = vm.runInNewContext(`(collectionId, members) => {${collectionBody.replace(' as Record<string, string>', '')}\n}`, { reviewedCollectionTitles: registry });
-test('reviewed identity wins over phonetic upstream labels in both ID formats', () => {
-  for (const id of ['tmdb:334996', 'collection:tmdb:334996']) {
+const reviewedNames = JSON.parse(readFileSync(new URL('../../src/reviewedCollectionNames.json', import.meta.url)));
+const title = (id,members) => resolveCollectionLabels(id,members,registry,reviewedNames).titleFa;
+test('reviewed identity wins over phonetic upstream labels in every ID format', () => {
+  for (const id of ['334996','tmdb:334996', 'collection:tmdb:334996']) {
     assert.equal(title(id, [{ collectionNameFa: 'کالکشن سون آو باتمان' }]), 'پسر بتمن');
   }
 });
 test('collection never borrows member title', () => {
   assert.equal(title('tmdb:new', [{ collectionNameFa: 'حدسی', nameFa: 'فیلم', collectionName: 'Original Collection' }]), 'Original Collection');
   assert.equal(title('', [{ nameFa: 'فیلم' }]), 'مجموعه فیلم‌ها');
+  assert.equal(title('tmdb:new', [{ name:'The Sequel', collectionName:'The Sequel', collectionNameFa:'دِ سیکول' }]), 'مجموعه فیلم‌ها');
 });

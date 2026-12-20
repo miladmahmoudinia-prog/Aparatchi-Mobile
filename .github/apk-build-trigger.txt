@@ -1,1 +1,1 @@
-0.16.50 build 81: content availability, mirrored artwork, category first frame, cast recovery
+0.16.51 build 82: home scrolling and reviewed collection identity

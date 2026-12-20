@@ -73,5 +73,5 @@ test('remote bootstrap, live delta and restored cache use cooperative processing
   assert.equal(service.match(/await mergeLiveCatalogDeltaCooperatively\(base, live\)/g)?.length, 2);
   const app = fs.readFileSync('App.tsx', 'utf8');
   assert.ok(!app.includes('setTimeout(reloadContentWhenIdle, 12_000)'));
-  assert.ok(app.includes('if (initialLoad || force || !hadVisibleCatalog) setContent(visibleContent)'));
+  assert.ok(app.includes('if (initialLoad || !hadVisibleCatalog || (force && !options.silent)) setContent(visibleContent)'));
 });
