@@ -2,8 +2,6 @@
 
 function replaceOnce(source, before, after, label) {
   if (source.includes(after)) return source;
-  if (label === 'collection scroll callback' && source.includes('const rememberCollectionFolderOffset = useCallback')) return source;
-  if (label === 'collection scroll restore' && source.includes('onScroll={rememberCollectionFolderOffset}')) return source;
   if (label === 'collection folder identity' && source.includes("firstFa && hasPersianScript(firstFa)")) return source;
   if (label === 'poster own-title and latest episode fast path' && source.includes('const compactGridCard = width < 100;')) return source;
   if (label === 'collection detail identity' && (source.includes('localizedCollectionTitleFa(item.collectionId') || source.includes('localizedCollectionLabels(item.collectionId'))) return source;
@@ -19,12 +17,6 @@ function replaceOnce(source, before, after, label) {
 function applyMobileSourcePatches(input) {
   let source = String(input ?? '');
 
-  source = replaceOnce(
-    source,
-    "let collectionBrowserBackHandler: (() => boolean) | null = null;\nlet collectionBrowserSelectedId: string | null = null;\n",
-    "let collectionBrowserBackHandler: (() => boolean) | null = null;\nlet collectionBrowserSelectedId: string | null = null;\nlet collectionBrowserScrollOffset = 0;\n",
-    'collection scroll state',
-  );
 
   source = replaceOnce(
     source,
@@ -42,19 +34,7 @@ function applyMobileSourcePatches(input) {
 
   // Folder names are resolved by the reviewed stable-ID registry in App.tsx.
 
-  source = replaceOnce(
-    source,
-    "  const setSelectedCollectionId = useCallback((next: string | null) => {\n    collectionBrowserSelectedId = next;\n    setSelectedCollectionIdState(next);\n  }, []);\n\n  useEffect(() => {\n",
-    "  const setSelectedCollectionId = useCallback((next: string | null) => {\n    collectionBrowserSelectedId = next;\n    setSelectedCollectionIdState(next);\n  }, []);\n\n  const rememberCollectionBrowserOffset = useCallback((event: any) => {\n    collectionBrowserScrollOffset = Math.max(0, Number(event.nativeEvent.contentOffset.y || 0));\n  }, []);\n\n  useEffect(() => {\n",
-    'collection scroll callback',
-  );
 
-  source = replaceOnce(
-    source,
-    "      initialNumToRender={6}\n      maxToRenderPerBatch={4}\n      windowSize={5}\n      removeClippedSubviews={false}\n      showsVerticalScrollIndicator={false}\n    />\n  );\n}\n\nfunction SearchScreen(props: {\n",
-    "      initialNumToRender={6}\n      maxToRenderPerBatch={4}\n      windowSize={5}\n      removeClippedSubviews={false}\n      showsVerticalScrollIndicator={false}\n      contentOffset={{ x: 0, y: collectionBrowserScrollOffset }}\n      scrollEventThrottle={32}\n      onScroll={rememberCollectionBrowserOffset}\n      onScrollEndDrag={rememberCollectionBrowserOffset}\n      onMomentumScrollEnd={rememberCollectionBrowserOffset}\n    />\n  );\n}\n\nfunction SearchScreen(props: {\n",
-    'collection scroll restore',
-  );
 
   source = replaceOnce(
     source,
@@ -88,3 +68,4 @@ function applyMobileSourcePatches(input) {
 }
 
 module.exports = { applyMobileSourcePatches, replaceOnce };
+

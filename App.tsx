@@ -3,6 +3,7 @@ declare const require: (assetPath: string) => number;
 import reviewedCollectionTitles from './src/reviewedCollectionTitles.json';
 import reviewedCollectionNames from './src/reviewedCollectionNames.json';
 import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
+import { uniqueCollectionFilms } from './src/collectionMembers';
 import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
@@ -81,7 +82,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.51';
+const APP_DISPLAY_VERSION = '0.16.52';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -123,8 +124,7 @@ type SearchFilter =
 // Lightweight in-memory navigation hooks for screens that keep their own nested state.
 // This avoids pushing extra router state into the large catalog tree and keeps Back instant.
 let collectionBrowserBackHandler: (() => boolean) | null = null;
-let collectionBrowserSelectedId: string | null = null;
-let collectionBrowserScrollOffset = 0;
+// Folder selection and native scroll live in the mounted collection route.
 // Session-only preferences; restarting the app restores two columns.
 const catalogGridColumnsByList = new Map<string, 2 | 4>();
 function useCatalogGridColumns(listKey: string): [2 | 4, (count: 2 | 4) => void] {
@@ -1643,20 +1643,12 @@ const catalogItemsForFilter = async (catalog: CatalogItem[], filter: SearchFilte
 };
 
 const collectionMembersFor = (item: CatalogItem, catalog: CatalogItem[]) => {
-  if (item.type !== 'movie' || !item.collectionId) return [];
-
-  return catalog
-    .filter((candidate) =>
-      candidate.type === 'movie' &&
-      canonicalCollectionId(candidate.collectionId) === canonicalCollectionId(item.collectionId),
-    )
-    .sort((a, b) => {
-      const aOrder = Number(a.collectionOrder || 0);
-      const bOrder = Number(b.collectionOrder || 0);
-      if (aOrder > 0 && bOrder > 0 && aOrder !== bOrder) return aOrder - bOrder;
-      if (a.year !== b.year) return a.year - b.year;
-      return a.id.localeCompare(b.id);
-    });
+  const id = canonicalCollectionId(item.collectionId);
+  if (item.type !== 'movie' || !id) return [];
+  const members = catalog.filter(candidate =>
+    candidate.type === 'movie' && canonicalCollectionId(candidate.collectionId) === id,
+  );
+  return uniqueCollectionFilms(members, item.id);
 };
 
 const personName = (person: CatalogPerson) => person.name || person.nameFa || 'Unknown';
@@ -4014,13 +4006,11 @@ const CategoriesScreen = memo(function CategoriesScreen({
   peopleWorks,
   onBrowse,
   onOpen,
-  isActive,
 }: {
   catalog: CatalogItem[];
   peopleWorks?: Record<string, PersonWorkRef[]>;
   onBrowse: (filter: SearchFilter) => void;
   onOpen: (item: CatalogItem) => void;
-  isActive: boolean;
 }) {
   const [query, setQuery] = useState('');
   const deferredQuery = normalizeComparableText(useDebouncedText(query, 220));
@@ -4107,7 +4097,6 @@ const CategoriesScreen = memo(function CategoriesScreen({
 
   return (
     <FlatList
-      scrollEnabled={isActive}
       key={`category-grid-${columnCount}`}
       data={CATEGORY_CARDS}
       numColumns={columnCount}
@@ -4155,11 +4144,10 @@ const CategoriesScreen = memo(function CategoriesScreen({
           <View style={styles.dynamicChips}>{years.map((year) => <Pressable key={year} onPress={() => onBrowse(yearFilter(year))} hitSlop={6} style={({ pressed }) => [styles.dynamicChip, pressed && styles.dynamicChipPressed]}><Text style={styles.dynamicChipText}>{toPersianDigits(year)}</Text></Pressable>)}</View>
         </View>
       )}
-      initialNumToRender={4}
-      maxToRenderPerBatch={3}
-      updateCellsBatchingPeriod={48}
-      windowSize={4}
-      removeClippedSubviews
+      initialNumToRender={CATEGORY_CARDS.length}
+      maxToRenderPerBatch={CATEGORY_CARDS.length}
+      windowSize={7}
+      removeClippedSubviews={false}
       onScrollBeginDrag={markCatalogInteraction}
     />
   );
@@ -4179,7 +4167,7 @@ function CatalogListScreen({
   const { width: screenWidth } = useWindowDimensions();
   const [preferredColumns, setPreferredColumns] = useCatalogGridColumns(`catalog:${initialFilter}`);
   const listRef = useRef<FlatList<CatalogItem>>(null);
-  const scrollKey = String(initialFilter);
+  const scrollKey = initialFilter + ':' + preferredColumns;
 
   const [filteredState, setFilteredState] = useState<{ catalog: CatalogItem[]; filter: SearchFilter; items: CatalogItem[] } | null>(null);
   const cachedItems = catalogFilterCache.get(catalog)?.get(initialFilter);
@@ -4442,13 +4430,7 @@ const collectionGroupsForCatalog = (catalog: CatalogItem[]): CatalogCollectionGr
   }
   return [...byCollection.entries()]
     .map(([id, rawMembers]) => {
-      const members = [...rawMembers].sort((a, b) => {
-        const aOrder = Number(a.collectionOrder || 0);
-        const bOrder = Number(b.collectionOrder || 0);
-        if (aOrder > 0 && bOrder > 0 && aOrder !== bOrder) return aOrder - bOrder;
-        if (a.year !== b.year) return a.year - b.year;
-        return a.id.localeCompare(b.id);
-      });
+      const members = uniqueCollectionFilms(rawMembers);
       const first = members[0];
       const { titleFa, titleEn } = localizedCollectionLabels(id, members);
       return {
@@ -4463,88 +4445,27 @@ const collectionGroupsForCatalog = (catalog: CatalogItem[]): CatalogCollectionGr
     .sort((a, b) => b.members.length - a.members.length || a.titleFa.localeCompare(b.titleFa, 'fa'));
 };
 
-const memberScrollOffsets = new Map<string, number>();
-
-function CollectionMemberList({ scrollKey, ...props }: import('react-native').FlatListProps<CatalogItem> & { scrollKey: string }) {
-  const list = useRef<FlatList<CatalogItem>>(null);
-  const [initialY] = useState(() => memberScrollOffsets.get(scrollKey) ?? 0);
-  const pending = useRef(initialY > 0);
-  const viewport = useRef(0);
-  const content = useRef(0);
-  const restore = () => {
-    if (pending.current && viewport.current > 0 && content.current - viewport.current >= initialY - 1) {
-      list.current?.scrollToOffset({ offset: initialY, animated: false });
-    }
-  };
-  const remember = (event: import('react-native').NativeSyntheticEvent<import('react-native').NativeScrollEvent>) => {
-    const y = Math.max(0, event.nativeEvent.contentOffset.y);
-    if (pending.current && Math.abs(y - initialY) > 1) return;
-    pending.current = false;
-    memberScrollOffsets.set(scrollKey, y);
-  };
-  return <FlatList {...props} ref={list} contentOffset={{ x: 0, y: initialY }}
-    onLayout={event => { viewport.current = event.nativeEvent.layout.height; restore(); }}
-    onContentSizeChange={(_, height) => { content.current = height; restore(); }}
-    onScrollBeginDrag={() => { pending.current = false; markCatalogInteraction(); }}
-    scrollEventThrottle={16} onScroll={remember} onScrollEndDrag={remember} onMomentumScrollEnd={remember} />;
-}
-
 function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; onOpen: (item: CatalogItem) => void }) {
   const groups = useMemo(() => collectionGroupsForCatalog(catalog), [catalog]);
-  const [selectedCollectionId, setSelectedCollectionIdState] = useState<string | null>(() => collectionBrowserSelectedId);
-  const collectionFoldersRef = useRef<FlatList<any>>(null);
+  const [selectedCollectionId, setSelectedCollectionId] = useState<string | null>(null);
   const { width: screenWidth } = useWindowDimensions();
-  const [preferredColumns, setPreferredColumns] = useCatalogGridColumns(`collection:${selectedCollectionId || 'folders'}`);
+  const [folderColumns, setFolderColumns] = useCatalogGridColumns('collection:folders');
+  const [memberColumns, setMemberColumns] = useCatalogGridColumns('collection:' + (selectedCollectionId || 'members'));
   const selected = groups.find((group) => group.id === selectedCollectionId) || null;
-  const columns = preferredColumns;
   const gap = 12;
-  const cardWidth = Math.floor((screenWidth - 32 - gap * (columns - 1)) / columns);
-
-  const pendingFolderY = useRef(collectionBrowserScrollOffset);
-  const restoreFolderWhenReady = () => {
-    const offset = pendingFolderY.current;
-    if (offset > 0) collectionFoldersRef.current?.scrollToOffset({ offset, animated: false });
-  };
-  const setSelectedCollectionId = useCallback((next: string | null) => {
-    if (next) pendingFolderY.current = collectionBrowserScrollOffset;
-    collectionBrowserSelectedId = next;
-    setSelectedCollectionIdState(next);
-  }, []);
-
-  const rememberCollectionFolderOffset = useCallback((event: any) => {
-    markCatalogInteraction();
-    if (collectionBrowserSelectedId) return;
-    const y = Number(event?.nativeEvent?.contentOffset?.y || 0);
-    if (pendingFolderY.current > 0 && Math.abs(y - pendingFolderY.current) > 1) return;
-    pendingFolderY.current = 0;
-    collectionBrowserScrollOffset = Math.max(0, Number(event?.nativeEvent?.contentOffset?.y || 0));
-  }, []);
-
-  useEffect(() => {
-    if (selectedCollectionId) return undefined;
-    const restore = restoreFolderWhenReady;
-    const frame = requestAnimationFrame(restore);
-    const retry = setTimeout(restore, 60);
-    const finalRetry = setTimeout(restore, 180);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(retry);
-      clearTimeout(finalRetry);
-    };
-  }, [selectedCollectionId, groups.length, columns]);
+  const widthFor = (columns: number) => Math.floor((screenWidth - 32 - gap * (columns - 1)) / columns);
 
   useEffect(() => {
     const handler = () => {
-      if (!collectionBrowserSelectedId) return false;
-      collectionBrowserSelectedId = null;
-      setSelectedCollectionIdState(null);
+      if (!selectedCollectionId) return false;
+      setSelectedCollectionId(null);
       return true;
     };
     collectionBrowserBackHandler = handler;
     return () => {
       if (collectionBrowserBackHandler === handler) collectionBrowserBackHandler = null;
     };
-  }, []);
+  }, [selectedCollectionId]);
 
   useEffect(() => {
     if (selectedCollectionId && !groups.some((group) => group.id === selectedCollectionId)) {
@@ -4552,128 +4473,119 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
     }
   }, [groups, selectedCollectionId, setSelectedCollectionId]);
 
-  const collectionGridControls = (
+  const collectionGridControls = (group: CatalogCollectionGroup | null, columns: 2 | 4, setColumns: (count: 2 | 4) => void) => (
     <View style={styles.catalogGridToolbar}>
       <Text style={styles.resultCountInline}>
-        {selected
-          ? `${toPersianDigits(selected.members.length)} فیلم`
-          : `${toPersianDigits(groups.length)} کالکشن`}
+        {group ? toPersianDigits(group.members.length) + ' فیلم' : toPersianDigits(groups.length) + ' کالکشن'}
       </Text>
       <View style={styles.gridDensityToggle}>
         {([2, 4] as const).map((count) => (
-          <Pressable
-            key={count}
-            onPress={() => {
-              if (count === preferredColumns) return;
-              LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-              setPreferredColumns(count);
-            }}
-            hitSlop={8}
-            style={[styles.gridDensityButton, preferredColumns === count && styles.gridDensityButtonActive]}
-          >
-            <Ionicons name={count === 2 ? 'grid-outline' : 'apps-outline'} color={preferredColumns === count ? COLORS.gold : COLORS.muted} size={18} />
-            <Text style={[styles.gridDensityText, preferredColumns === count && styles.gridDensityTextActive]}>{toPersianDigits(count)} ستونه</Text>
+          <Pressable key={count} onPress={() => { if (count !== columns) setColumns(count); }}
+            hitSlop={8} style={[styles.gridDensityButton, columns === count && styles.gridDensityButtonActive]}>
+            <Ionicons name={count === 2 ? 'grid-outline' : 'apps-outline'} color={columns === count ? COLORS.gold : COLORS.muted} size={18} />
+            <Text style={[styles.gridDensityText, columns === count && styles.gridDensityTextActive]}>{toPersianDigits(count)} ستونه</Text>
           </Pressable>
         ))}
       </View>
     </View>
   );
 
-  if (selected) {
-    return (
-      <CollectionMemberList
-        key={`collection-members-${selected.id}-${columns}`}
-        scrollKey={`${selected.id}:${columns}`}
-        data={selected.members}
-        numColumns={columns}
-        keyExtractor={(item) => item.id}
-        style={styles.screen}
-        contentContainerStyle={styles.catalogListContent}
-        columnWrapperStyle={columns > 1 ? { gap, flexDirection: 'row-reverse' } : undefined}
-        ListHeaderComponent={(
-          <View>
-            <View style={styles.simpleHeader}>
-              <Logo />
-              <View style={styles.collectionMemberHeaderTitle}>
-                <Text numberOfLines={1} style={styles.simpleHeaderTitle}>{selected.titleFa}</Text>
-                <Text numberOfLines={1} style={styles.collectionFolderEnglish}>{selected.titleEn}</Text>
-                <Text style={styles.collectionFolderCount}>{toPersianDigits(selected.members.length)} فیلم</Text>
+  // The folder's native scroll view stays mounted behind its member list.
+  // Back only changes visibility: no remount, offset mutation or timed jump.
+  return (
+    <View style={styles.tabScene}>
+      <View pointerEvents={selected ? 'none' : 'auto'}
+        importantForAccessibility={selected ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={Boolean(selected)}
+        style={[StyleSheet.absoluteFill, selected && styles.categorySceneHidden]}>
+        <FlatList
+          key={'collection-folders-' + folderColumns}
+          data={groups}
+          numColumns={folderColumns}
+          keyExtractor={(group) => group.id}
+          style={styles.screen}
+          contentContainerStyle={styles.catalogListContent}
+          columnWrapperStyle={folderColumns > 1 ? { gap, flexDirection: 'row-reverse' } : undefined}
+          ListHeaderComponent={(
+            <View>
+              <View style={styles.simpleHeader}>
+                <Logo />
+                <Text numberOfLines={1} style={styles.simpleHeaderTitle}>کالکشن‌ها</Text>
               </View>
-              <Pressable onPress={() => setSelectedCollectionId(null)} hitSlop={12} style={styles.detailCircleButton}>
-                <Ionicons name="arrow-forward" color="#fff" size={21} />
+              {collectionGridControls(null, folderColumns, setFolderColumns)}
+            </View>
+          )}
+          ListEmptyComponent={(
+            <View style={styles.searchEmptyState}>
+              <Ionicons name="layers-outline" color={COLORS.gold} size={34} />
+              <Text style={styles.largeEmptyTitle}>هنوز کالکشن کاملی نداریم</Text>
+              <Text style={styles.largeEmptyText}>با اضافه‌شدن فیلم دوم هر مجموعه، پوشه آن خودکار اینجا ظاهر می‌شود.</Text>
+            </View>
+          )}
+          renderItem={({ item: group }) => (
+            <View style={{ width: widthFor(folderColumns), marginBottom: 16 }}>
+              <Pressable onPress={() => setSelectedCollectionId(group.id)} style={[styles.collectionFolderCard, folderColumns === 4 && styles.collectionFolderCardCompact, { width: widthFor(folderColumns) }]}> 
+                <CatalogArtwork primary={group.cover} fallback={group.members[1]?.poster} style={StyleSheet.absoluteFill} contentFit="cover" imageKind="poster" transition={0} deferSpeculative />
+                <LinearGradient colors={['rgba(5,7,10,0.05)', 'rgba(5,7,10,0.94)']} style={StyleSheet.absoluteFill} />
+                <View style={[styles.collectionFolderIcon, folderColumns === 4 && styles.collectionFolderIconCompact]}><Ionicons name="folder-open-outline" color={COLORS.gold} size={folderColumns === 4 ? 14 : 20} /></View>
+                <View style={styles.collectionFolderText}>
+                  <Text numberOfLines={2} style={[styles.collectionFolderTitle, folderColumns === 4 && styles.collectionFolderTitleCompact]}>{group.titleFa}</Text>
+                  {folderColumns !== 4 ? <Text numberOfLines={2} style={styles.collectionFolderEnglish}>{group.titleEn}</Text> : null}
+                  <Text style={[styles.collectionFolderCount, folderColumns === 4 && styles.collectionFolderCountCompact]}>{toPersianDigits(group.members.length)} فیلم</Text>
+                </View>
               </Pressable>
             </View>
-            {collectionGridControls}
-          </View>
-        )}
-        renderItem={({ item }) => (
-          <View style={{ width: cardWidth, marginBottom: 16 }}>
-            <PosterCard item={item} width={cardWidth} onOpen={() => onOpen(item)} />
-          </View>
-        )}
-        initialNumToRender={6}
-        maxToRenderPerBatch={4}
-        windowSize={5}
-        removeClippedSubviews={false}
-        showsVerticalScrollIndicator={false}
-      />
-    );
-  }
-
-  return (
-    <FlatList
-      ref={collectionFoldersRef}
-      onContentSizeChange={restoreFolderWhenReady}
-      onLayout={restoreFolderWhenReady}
-      onScrollBeginDrag={() => { pendingFolderY.current = 0; }}
-      key={`collection-folders-${columns}`}
-      data={groups}
-      numColumns={columns}
-      keyExtractor={(group) => group.id}
-      style={styles.screen}
-      contentOffset={{ x: 0, y: collectionBrowserScrollOffset }}
-      scrollEventThrottle={16}
-      onScroll={rememberCollectionFolderOffset}
-      onScrollEndDrag={rememberCollectionFolderOffset}
-      onMomentumScrollEnd={rememberCollectionFolderOffset}
-      contentContainerStyle={styles.catalogListContent}
-      columnWrapperStyle={columns > 1 ? { gap, flexDirection: 'row-reverse' } : undefined}
-      ListHeaderComponent={(
-        <View>
-          <View style={styles.simpleHeader}>
-            <Logo />
-            <Text numberOfLines={1} style={styles.simpleHeaderTitle}>کالکشن‌ها</Text>
-          </View>
-          {collectionGridControls}
+          )}
+          onScrollBeginDrag={markCatalogInteraction}
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={64}
+          initialNumToRender={6}
+          maxToRenderPerBatch={4}
+          windowSize={5}
+          removeClippedSubviews={false}
+          showsVerticalScrollIndicator={false}
+        />
+      </View>
+      {selected ? (
+        <View style={StyleSheet.absoluteFill}>
+          <FlatList
+            key={`collection-members-${selected.id}-${memberColumns}`}
+            data={selected.members}
+            numColumns={memberColumns}
+            keyExtractor={(item) => item.id}
+            style={styles.screen}
+            contentContainerStyle={styles.catalogListContent}
+            columnWrapperStyle={memberColumns > 1 ? { gap, flexDirection: 'row-reverse' } : undefined}
+            ListHeaderComponent={(
+              <View>
+                <View style={styles.simpleHeader}>
+                  <Logo />
+                  <View style={styles.collectionMemberHeaderTitle}>
+                    <Text numberOfLines={1} style={styles.simpleHeaderTitle}>{selected.titleFa}</Text>
+                    <Text numberOfLines={1} style={styles.collectionFolderEnglish}>{selected.titleEn}</Text>
+                    <Text style={styles.collectionFolderCount}>{toPersianDigits(selected.members.length)} فیلم</Text>
+                  </View>
+                  <Pressable onPress={() => setSelectedCollectionId(null)} hitSlop={12} style={styles.detailCircleButton}>
+                    <Ionicons name="arrow-forward" color="#fff" size={21} />
+                  </Pressable>
+                </View>
+                {collectionGridControls(selected, memberColumns, setMemberColumns)}
+              </View>
+            )}
+            renderItem={({ item }) => (
+              <View style={{ width: widthFor(memberColumns), marginBottom: 16 }}>
+                <PosterCard item={item} width={widthFor(memberColumns)} onOpen={() => onOpen(item)} />
+              </View>
+            )}
+            initialNumToRender={6}
+            maxToRenderPerBatch={4}
+            windowSize={5}
+            removeClippedSubviews={false}
+            showsVerticalScrollIndicator={false}
+          />
         </View>
-      )}
-      ListEmptyComponent={(
-        <View style={styles.searchEmptyState}>
-          <Ionicons name="layers-outline" color={COLORS.gold} size={34} />
-          <Text style={styles.largeEmptyTitle}>هنوز کالکشن کاملی نداریم</Text>
-          <Text style={styles.largeEmptyText}>با اضافه‌شدن فیلم دوم هر مجموعه، پوشه آن خودکار اینجا ظاهر می‌شود.</Text>
-        </View>
-      )}
-      renderItem={({ item: group }) => (
-        <View style={{ width: cardWidth, marginBottom: 16 }}>
-          <Pressable onPress={() => setSelectedCollectionId(group.id)} style={[styles.collectionFolderCard, columns === 4 && styles.collectionFolderCardCompact, { width: cardWidth }]}> 
-            <CatalogArtwork primary={group.cover} fallback={group.members[1]?.poster} style={StyleSheet.absoluteFill} contentFit="cover" imageKind="poster" />
-            <LinearGradient colors={['rgba(5,7,10,0.05)', 'rgba(5,7,10,0.94)']} style={StyleSheet.absoluteFill} />
-            <View style={[styles.collectionFolderIcon, columns === 4 && styles.collectionFolderIconCompact]}><Ionicons name="folder-open-outline" color={COLORS.gold} size={columns === 4 ? 14 : 20} /></View>
-            <View style={styles.collectionFolderText}>
-              <Text numberOfLines={2} style={[styles.collectionFolderTitle, columns === 4 && styles.collectionFolderTitleCompact]}>{group.titleFa}</Text>
-              {columns !== 4 ? <Text numberOfLines={2} style={styles.collectionFolderEnglish}>{group.titleEn}</Text> : null}
-              <Text style={[styles.collectionFolderCount, columns === 4 && styles.collectionFolderCountCompact]}>{toPersianDigits(group.members.length)} فیلم</Text>
-            </View>
-          </Pressable>
-        </View>
-      )}
-      initialNumToRender={6}
-      maxToRenderPerBatch={4}
-      windowSize={5}
-      removeClippedSubviews={false}
-      showsVerticalScrollIndicator={false}
-    />
+      ) : null}
+    </View>
   );
 }
 
@@ -8101,6 +8013,8 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [categoriesMounted, setCategoriesMounted] = useState(false);
   const [searchFilter, setSearchFilter] = useState<SearchFilter>('all');
+  const [searchMounted, setSearchMounted] = useState(false);
+  const [browseContent, setBrowseContent] = useState<LoadedContent | null>(null);
   const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null);
   const [detailLoadFailed, setDetailLoadFailed] = useState(false);
   const [detailRetry, setDetailRetry] = useState(0);
@@ -8931,6 +8845,8 @@ function AppContent() {
     setSearchReturnTab(state.activeTab === 'search' ? 'categories' : state.activeTab);
     setSearchReturnItem(state.selectedItem);
     setSearchFilter(filter);
+    setSearchMounted(true);
+    setBrowseContent(contentRef.current);
     setSelectedItem(null);
     setSelectedPerson(null);
     navigateToTab('search');
@@ -9449,7 +9365,9 @@ function AppContent() {
         <View style={styles.tabScene}>
         <View
           pointerEvents={activeTab === 'home' ? 'auto' : 'none'}
-          style={[styles.tabScene, activeTab !== 'home' && styles.tabSceneHidden]}
+          importantForAccessibility={activeTab === 'home' ? 'auto' : 'no-hide-descendants'}
+          accessibilityElementsHidden={activeTab !== 'home'}
+          style={[styles.tabScene, activeTab !== 'home' && styles.categorySceneHidden]}
         >
           <HomeScreen
             catalog={content.items}
@@ -9474,26 +9392,32 @@ function AppContent() {
             accessibilityElementsHidden={activeTab !== 'categories'}
             style={[StyleSheet.absoluteFill, activeTab !== 'categories' && styles.categorySceneHidden]}
           >
-            <CategoriesScreen catalog={content.items} peopleWorks={content.peopleWorks} onBrowse={openCatalogFilter} onOpen={openRootDetail} isActive={activeTab === 'categories'} />
+            <CategoriesScreen catalog={content.items} peopleWorks={content.peopleWorks} onBrowse={openCatalogFilter} onOpen={openRootDetail} />
           </View>
         ) : null}
         {activeTab === 'categories' && !categoriesMounted ? (
-          <View style={[styles.tabScene, { justifyContent: 'center', alignItems: 'center' }]}>
+          <View style={[StyleSheet.absoluteFill, { justifyContent: 'center', alignItems: 'center' }]}>
             <ActivityIndicator color={COLORS.gold} />
           </View>
         ) : null}
-        {activeTab === 'search' ? (
-          <View style={styles.tabScene}>
+        {searchMounted ? (
+          <View
+            pointerEvents={activeTab === 'search' ? 'auto' : 'none'}
+            importantForAccessibility={activeTab === 'search' ? 'auto' : 'no-hide-descendants'}
+            accessibilityElementsHidden={activeTab !== 'search'}
+            style={[StyleSheet.absoluteFill, activeTab !== 'search' && styles.categorySceneHidden]}
+          >
             <SearchScreen
-              catalog={content.items}
-              peopleWorks={content.peopleWorks}
+              key={searchFilter}
+              catalog={(browseContent?.items.length ? browseContent : content).items}
+              peopleWorks={(browseContent?.items.length ? browseContent : content).peopleWorks}
               onOpen={openRootDetail}
               initialFilter={searchFilter}
             />
           </View>
         ) : null}
         {activeTab === 'favorites' ? (
-          <View style={styles.tabScene}>
+          <View style={StyleSheet.absoluteFill}>
             <FavoritesScreen
               catalog={content.items}
               favorites={favorites}
@@ -9506,7 +9430,7 @@ function AppContent() {
           </View>
         ) : null}
         {activeTab === 'downloads' ? (
-          <View style={styles.tabScene}>
+          <View style={StyleSheet.absoluteFill}>
             <DownloadsScreen
               downloads={downloads}
               catalog={content.items}
@@ -9661,7 +9585,6 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1, backgroundColor: COLORS.background },
   tabScene: { flex: 1 },
   categorySceneHidden: { opacity: 0 },
-  tabSceneHidden: { display: 'none' },
   routeTransitionCover: { ...absoluteFillObject, zIndex: 850, elevation: 850, backgroundColor: '#05070A' },
   playerRouteBackdrop: { ...absoluteFillObject, zIndex: 900, elevation: 1000, backgroundColor: '#000' },
   globalMenuButton: { position: 'absolute', top: 10, right: 14, zIndex: 30, width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(17,21,28,0.96)', borderWidth: 1, borderColor: COLORS.border },
@@ -10573,3 +10496,4 @@ const styles = StyleSheet.create({
 
 
 });
+
