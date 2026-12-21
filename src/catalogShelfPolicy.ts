@@ -11,9 +11,35 @@ const knownLanguage = (value: unknown) => {
 };
 const koreaOnly = (values: string[] = []) => values.length > 0 && values.every(koreanName);
 
-export const reviewedKoreanSeries = (item: CatalogItem) =>
-  item.type === 'series' && Number(item.year) === 2022 &&
-  [item.name,item.nameFa].some(name => ['rookie cops','پلیس های تازه کار','پلیس تازه کار','پلیس های تازهکار','너와 나의 경찰수업'].includes(textKey(name)));
+const reviewedSeries: Array<[number,string[]]> = [
+  [2022,['Rookie Cops','پلیس های تازه کار','پلیس تازه کار','پلیس های تازهکار','너와 나의 경찰수업']],
+  [2017,['While You Were Sleeping','وقتی تو خواب بودی','وقتی خواب بودی','당신이 잠든 사이에']],
+  [2022,["Under the Queen's Umbrella",'زیر چتر ملکه','슈룹']],
+  [2021,['Law School','دانشکده حقوق','دانشکده ی حقوق','로스쿨']],
+  [2017,['Tunnel','تونل','터널']],
+  [2022,['Poong the Joseon Psychiatrist','پونگ روانپزشک چوسان','پونگ روان پزشک چوسان','پونگ روانشناس چوسان','조선 정신과 의사 유세풍']],
+];
+const reviewedTitleKey = (name: unknown) => textKey(String(name ?? '').replace(/[’']/g,''));
+const reviewedByYear = new Map<number,Set<string>>();
+for(const [year,aliases] of reviewedSeries) {
+ const set=reviewedByYear.get(year)||new Set<string>();
+ aliases.forEach(alias=>set.add(reviewedTitleKey(alias)));
+ reviewedByYear.set(year,set);
+}
+export const reviewedKoreanSeries = (item: CatalogItem) => {
+  if(item.type!=='series')return false;
+  const aliases=reviewedByYear.get(Number(item.year));
+  return Boolean(aliases && [item.name,item.nameFa].some(name=>aliases.has(reviewedTitleKey(name))));
+};
+
+export function isRegionalClassificationPending(item: CatalogItem) {
+  if(item.type!=='series' || catalogShelfIdentity(item).korean || item.ir) return false;
+  if(item.regionalClassificationPending) return true;
+  if(item.countryCodes?.length || item.originCountryCodes?.length || knownLanguage(item.originalLanguage)) return false;
+  const overview=String(item.overview||'').replace(/\u200c/g,' ').trim();
+  return /[가-힣]{2,}/u.test(String(item.name||'')) ||
+    /^(?:(?:این|یک)\s+)?(?:سریال|مجموعه(?: تلویزیونی)?)\s+(?:کره[ ای]+|ساخت کره|محصول کره)|^(?:an? |the )?(?:south )?korean\s+(?:television|tv|drama|series)/i.test(overview);
+}
 
 export function isKoreanIdentity(item: CatalogItem) {
   if (reviewedKoreanSeries(item)) return true;

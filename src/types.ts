@@ -163,6 +163,7 @@ export type CatalogItem = {
   contentKind?: string;
   isAnimation?: boolean;
   animationClassificationPending?: boolean;
+  regionalClassificationPending?: boolean;
   /** انیمهٔ ژاپنی؛ از انیمیشن عمومی جدا نمایش داده می‌شود. */
   isAnime?: boolean;
   isTalkShow?: boolean;

@@ -1000,6 +1000,7 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
     ...(stringArray(item.sourceCountryCodes).length ? { sourceCountryCodes: stringArray(item.sourceCountryCodes) } : {}),
     ...(asString(item.sourceOriginalLanguage) ? { sourceOriginalLanguage: asString(item.sourceOriginalLanguage) } : {}),
     ...(asBoolean(item.animationClassificationPending) ? { animationClassificationPending: true } : {}),
+    ...(asBoolean(item.regionalClassificationPending) ? { regionalClassificationPending: true } : {}),
   };
 
   // catalog-index summaries are already normalized by the Content job. Keep

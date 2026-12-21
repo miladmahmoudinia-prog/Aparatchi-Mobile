@@ -1,1 +1,1 @@
-0.16.53 build 84: retire mobile operator and verify strict regional shelves
+0.16.54 build 85: preserve verified Korean regional identity and quarantine unresolved Korean source hints

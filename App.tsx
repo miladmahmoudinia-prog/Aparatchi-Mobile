@@ -4,7 +4,7 @@ import reviewedCollectionTitles from './src/reviewedCollectionTitles.json';
 import reviewedCollectionNames from './src/reviewedCollectionNames.json';
 import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
 import { uniqueCollectionFilms } from './src/collectionMembers';
-import { catalogShelfIdentity, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
+import { catalogShelfIdentity, isRegionalClassificationPending, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
 import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
@@ -83,7 +83,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.53';
+const APP_DISPLAY_VERSION = '0.16.54';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -1452,6 +1452,7 @@ const filterTitle = (filter: SearchFilter) => {
 };
 
 const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
+  if (filter === 'foreign-series' && isRegionalClassificationPending(item)) return false;
   if (isUnresolvedAnimatedSeries(item) &&
     ['iranian-series', 'foreign-series', 'korean-series'].includes(filter)) return false;
 
@@ -1531,6 +1532,7 @@ const strictShelfMatch = (item: CatalogItem, filter: SearchFilter) => {
   if (identity.animation === 'anime' || identity.animation === 'animation' ||
     (item.type === 'series' && identity.animation === 'pending')) return false;
   if (identity.korean !== filter.startsWith('korean-')) return false;
+  if (filter === 'foreign-series' && isRegionalClassificationPending(item)) return false;
   let cache = strictShelfMatchCache.get(item);
   if (!cache) { cache = new Map(); strictShelfMatchCache.set(item, cache); }
   const found = cache.get(filter);

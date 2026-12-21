@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {catalogShelfIdentity, isKoreanIdentity, animationShelfState, withoutRetiredOperator, remapVisiblePeopleWorks} from '../../src/catalogShelfPolicy.ts';
+import {catalogShelfIdentity, isKoreanIdentity, isRegionalClassificationPending, animationShelfState, withoutRetiredOperator, remapVisiblePeopleWorks} from '../../src/catalogShelfPolicy.ts';
 const series={id:'series',type:'series',name:'Example',nameFa:'نمونه',year:2022,genres:[],categoryKeys:['series','foreign-series'],access:'free'};
 const normal={id:'normal',quality:'720',url:'https://example.com/movie.mp4',mode:'download'};
 const carrier={id:'carrier',quality:'720',url:'https://example.com/portal',mode:'operator-play',operatorOnly:true};
@@ -49,4 +49,15 @@ test('home and category paging use the same policy; old operator entry points ar
   assert.match(app,/const visible = withoutRetiredOperator\(item\);/);
   assert.match(app,/case 'mobile-operator': return false/);
   assert.match(fs.readFileSync('src/contentService.ts','utf8'),/requestedMode\.startsWith\('operator-'\).*return null/);
+});
+
+test('all reported Korean TV examples pass against old cached rows and remakes do not',()=>{
+ for (const [name,year] of [['Tunnel',2017],['While You Were Sleeping',2017],["Under the Queen’s Umbrella",2022],['Law School',2021],['Poong, the Joseon Psychiatrist',2022]]) {
+   assert.equal(isKoreanIdentity({...series,name,year,countryCodes:['US'],originalLanguage:'en',tmdbValidationVersion:7}),true,name);
+ }
+ assert.equal(isKoreanIdentity({...series,name:'Tunnel',year:2019}),false);
+ assert.equal(isRegionalClassificationPending({...series,regionalClassificationPending:true}),true);
+ assert.equal(isRegionalClassificationPending({...series,overview:'این سریال کره‌ای درباره...' }),true);
+ assert.equal(isRegionalClassificationPending({...series,overview:'A man visits Korea'}),false);
+ assert.equal(isRegionalClassificationPending({...series,name:'Tunnel',year:2017,regionalClassificationPending:true}),false);
 });
