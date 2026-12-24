@@ -1,1 +1,1 @@
-0.16.54 build 85: preserve verified Korean regional identity and quarantine unresolved Korean source hints
+0.16.55 responsive navigation, single bottom bar, and 100-item recent feeds

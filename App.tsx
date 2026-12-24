@@ -83,7 +83,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.54';
+const APP_DISPLAY_VERSION = '0.16.55';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -1134,13 +1134,13 @@ const catalogItemTimestamp = (item: CatalogItem) => {
   // discovery. Metadata/TMDB/sync timestamps never participate in ordering.
   if (item.type === 'movie') return Date.parse(item.firstSeenAt || item.sourceCreatedAt || item.createdAt || '') || 0;
   const firstSeenTimestamp = Date.parse(item.firstSeenAt || '') || 0;
-  const newestEpisodeSourceTimestamp = (item.downloads || []).reduce((latest, group) => {
-    if (!(Number(group.episodeNumber || 0) > 0)) return latest;
-    const timestamp = Date.parse(group.sourceUpdatedAt || '') || 0;
-    return Math.max(latest, timestamp);
-  }, 0);
   const meaningfulTimestamp = Date.parse(item.meaningfulUpdatedAt || '') || 0;
   const hasRealEpisodeLabel = /^قسمت\s+.+\s+اضافه\s+شد$/u.test(String(item.updateLabel || '').trim());
+  const newestEpisodeSourceTimestamp = hasRealEpisodeLabel && meaningfulTimestamp > 0
+    ? (item.downloads || []).reduce((latest, group) => {
+        if (!(Number(group.episodeNumber || 0) > 0)) return latest;
+        return Math.max(latest, Date.parse(group.sourceUpdatedAt || '') || 0);
+      }, 0) : 0;
   const credibleSeriesUpdate = Boolean(
     item.type === 'series' &&
     meaningfulTimestamp > 0 &&
@@ -1503,6 +1503,7 @@ const sortForCatalogFilter = (items: CatalogItem[], _filter: SearchFilter) => {
 };
 
 
+const RECENT_FEED_LIMIT = 100;
 const catalogFilterCache = new WeakMap<CatalogItem[], Map<SearchFilter, CatalogItem[]>>();
 const catalogListScrollOffsets = new Map<string, number>();
 const SERVER_CATEGORY_FILTERS = new Set<SearchFilter>([
@@ -1593,7 +1594,7 @@ const catalogItemsForFilter = async (catalog: CatalogItem[], filter: SearchFilte
     }
   }
   if (isCancelled()) return null;
-  const result = filter === 'updated' || filter === 'latest' ? sortForCatalogFilter(filtered, filter) : filtered;
+  const result = filter === 'updated' || filter === 'latest' ? sortForCatalogFilter(filtered, filter).slice(0, RECENT_FEED_LIMIT) : filtered;
   cache.set(filter, result);
   return result;
 };
@@ -1966,24 +1967,6 @@ const CatalogArtwork = memo(function CatalogArtwork({
   );
 });
 
-const warmDetailArtwork = (item: CatalogItem) => {
-  // Use exactly the same resized URL as the visible artwork component.
-  const urls = [
-    catalogArtworkCandidates(item.backdropFallback || item.backdrop || item.poster, 'backdrop')[0],
-    catalogArtworkCandidates(item.posterFallback || item.poster, 'poster')[0],
-  ].filter(Boolean);
-  if (urls.length) void Image.prefetch(urls).catch(() => undefined);
-  void loadCatalogItemDetail(item).then((detail) => {
-    if (!detail) return;
-    const previews = [
-      ...(detail.people || []).slice(0, 4).map((person) => personImageCandidates(person.image)[0]),
-      ...(detail.downloads || []).filter(isEpisodeSection).slice(0, 4)
-        .map((group) => exactEpisodeArtworkFor(group, detail)),
-    ].filter((url): url is string => Boolean(url && isSafeHttpUrl(url)));
-    if (previews.length) void Image.prefetch([...new Set(previews)]).catch(() => undefined);
-  }).catch(() => undefined);
-};
-
 const localArtworkForItem = (_item: CatalogItem) => undefined;
 
 
@@ -2135,7 +2118,7 @@ function HeroSlide({
             ) : null}
           </View>
         </View>
-        <Pressable onPress={() => { onOpen(); warmDetailArtwork(item); }} hitSlop={8} style={styles.primaryButton}>
+        <Pressable onPress={onOpen} hitSlop={8} style={styles.primaryButton}>
           <Ionicons name="play" color="#fff" size={18} />
           <Text style={styles.primaryButtonText}>مشاهده و دریافت</Text>
         </Pressable>
@@ -2670,7 +2653,7 @@ const PosterCard = memo(function PosterCard({
 
   return (
     <Pressable
-      onPress={() => { onOpen(); warmDetailArtwork(item); }}
+      onPress={onOpen}
       unstable_pressDelay={0}
       hitSlop={12}
       pressRetentionOffset={{ top: 24, right: 24, bottom: 24, left: 24 }}
@@ -2931,9 +2914,9 @@ const HorizontalCatalog = memo(function HorizontalCatalog({
       inverted
       getItemLayout={(_, index) => ({ length: 148, offset: 148 * index, index })}
       initialNumToRender={4}
-      maxToRenderPerBatch={2}
-      updateCellsBatchingPeriod={40}
-      windowSize={3}
+      maxToRenderPerBatch={4}
+      updateCellsBatchingPeriod={32}
+      windowSize={5}
       removeClippedSubviews={false}
       nestedScrollEnabled
       keyboardShouldPersistTaps="always"
@@ -3304,7 +3287,7 @@ function ImdbTopPoster({
   );
 }
 
-function ImdbTop100Section({
+const ImdbTop100Section = memo(function ImdbTop100Section({
   ranking,
   catalog,
   onOpen,
@@ -3327,16 +3310,9 @@ function ImdbTop100Section({
     fullScrollOffsetsRef.current[selectedType] = Math.max(0, Number(event.nativeEvent.contentOffset.y || 0));
   }, [selectedType]);
 
-  useEffect(() => {
-    if (!fullVisible) return undefined;
-    const offset = fullScrollOffsetsRef.current[selectedType] || 0;
-    const frame = requestAnimationFrame(() => fullListRef.current?.scrollToOffset({ offset, animated: false }));
-    const retry = setTimeout(() => fullListRef.current?.scrollToOffset({ offset, animated: false }), 70);
-    return () => {
-      cancelAnimationFrame(frame);
-      clearTimeout(retry);
-    };
-  }, [fullVisible, selectedType]);
+  const initialImdbOffset = useMemo(() => ({
+    x: 0, y: fullScrollOffsetsRef.current[selectedType] || 0,
+  }), [selectedType, fullVisible]);
 
   const openEntry = useCallback((entry: ImdbTopEntry, closeFull = false) => {
     const item = findImdbTopItem(entry, byId, byImdb);
@@ -3457,7 +3433,7 @@ function ImdbTop100Section({
         <Text style={styles.imdbFullButtonText}>مشاهده رتبه‌های ۱ تا ۱۰۰</Text>
       </Pressable>
 
-      <Modal visible={fullVisible} animationType="slide" onRequestClose={() => setFullVisible(false)}>
+      <Modal visible={fullVisible} animationType="none" hardwareAccelerated onRequestClose={() => setFullVisible(false)}>
         <SafeAreaView style={styles.imdbFullScreen} edges={['top', 'right', 'bottom', 'left']}>
           <StatusBar style="light" />
           <View style={styles.imdbFullHeader}>
@@ -3483,6 +3459,7 @@ function ImdbTop100Section({
           <FlatList
             ref={fullListRef}
             key={`imdb-full-${selectedType}`}
+            contentOffset={initialImdbOffset}
             data={entries}
             keyExtractor={(entry) => `${entry.type}-${entry.imdb || entry.rank}`}
             scrollEventThrottle={96}
@@ -3522,7 +3499,7 @@ function ImdbTop100Section({
       </Modal>
     </View>
   );
-}
+});
 
 type HomeCatalogRow = {
   filter: SearchFilter;
@@ -3575,18 +3552,23 @@ const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
   type Scored = { item: CatalogItem; timestamp: number };
   const latest: Scored[] = [];
   const updated: Scored[] = [];
-  const keepTopTen = (list: Scored[], item: CatalogItem) => {
+  const keepRecent = (list: Scored[], item: CatalogItem) => {
     const timestamp = catalogItemTimestamp(item);
-    const index = list.findIndex(entry => timestamp > entry.timestamp);
-    if (index >= 0) list.splice(index, 0, { item, timestamp });
-    else if (list.length < 10) list.push({ item, timestamp });
-    if (list.length > 10) list.pop();
+    if (list.length >= RECENT_FEED_LIMIT && timestamp <= list[list.length - 1].timestamp) return;
+    let low = 0, high = list.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (timestamp > list[middle].timestamp) high = middle;
+      else low = middle + 1;
+    }
+    list.splice(low, 0, { item, timestamp });
+    if (list.length > RECENT_FEED_LIMIT) list.pop();
   };
   const categoryRows = HOME_CATALOG_ROWS.filter(row => row.filter !== 'latest' && row.filter !== 'updated');
   // Never sort thousands of archive rows or recompute their dates inside a comparator.
   for (const item of catalog) {
-    if (isLatestMovieItem(item)) keepTopTen(latest, item);
-    if (isUpdatedEpisodicItem(item)) keepTopTen(updated, item);
+    if (isLatestMovieItem(item)) keepRecent(latest, item);
+    if (isUpdatedEpisodicItem(item)) keepRecent(updated, item);
     for (const row of categoryRows) {
       const bucket = buckets.get(row.filter)!;
       if (bucket.length < 10 && summaryMatchesHomeFilter(item, row.filter)) bucket.push(item);
@@ -3594,6 +3576,11 @@ const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
   }
   buckets.set('latest', latest.map(entry => entry.item));
   buckets.set('updated', updated.map(entry => entry.item));
+  // The full recent lists are already ready when the user presses View all.
+  let cache = catalogFilterCache.get(catalog);
+  if (!cache) { cache = new Map(); catalogFilterCache.set(catalog, cache); }
+  cache.set('latest', buckets.get('latest')!);
+  cache.set('updated', buckets.get('updated')!);
   // Repetition across different shelves is intentional; operator variants remain distinct.
   return HOME_CATALOG_ROWS.map(row => ({ ...row, items: buckets.get(row.filter) || [] }));
 };
@@ -3683,11 +3670,6 @@ const HomeScreen = memo(function HomeScreen({
     if (urls.length) void Image.prefetch(urls).catch(() => undefined);
   }, [eagerRows, newest]);
 
-  useEffect(() => {
-    if (initialScrollOffset > 0) {
-      requestAnimationFrame(() => listRef.current?.scrollToOffset({ offset: initialScrollOffset, animated: false }));
-    }
-  }, []);
 
   useEffect(() => {
     if (!scrollToTopSignal) return;
@@ -3777,9 +3759,9 @@ const HomeScreen = memo(function HomeScreen({
         contentContainerStyle={styles.homeContent}
         showsVerticalScrollIndicator={false}
         initialNumToRender={4}
-        maxToRenderPerBatch={2}
-        updateCellsBatchingPeriod={32}
-        windowSize={5}
+        maxToRenderPerBatch={3}
+        updateCellsBatchingPeriod={24}
+        windowSize={7}
         removeClippedSubviews={false}
         keyboardShouldPersistTaps="always"
         onScrollBeginDrag={markCatalogInteraction}
@@ -4118,15 +4100,15 @@ function CatalogListScreen({
   const firstFrameItems = useMemo(() => {
     if (matchingItems) return [];
     const first: CatalogItem[] = [];
-    for (const item of catalog) {
+    for (const item of catalog.slice(0, 850)) {
       if (fastCatalogFilterMatch(item, initialFilter)) first.push(item);
       if (first.length >= 16) break;
     }
     return first;
   }, [catalog, initialFilter, matchingItems]);
-  const baseItems = matchingItems
-    ? initialFilter === 'latest' ? matchingItems.slice(0, 100) : matchingItems
-    : firstFrameItems;
+  const baseItems = useMemo(() => matchingItems
+    ? (initialFilter === 'latest' || initialFilter === 'updated') ? matchingItems.slice(0, RECENT_FEED_LIMIT) : matchingItems
+    : firstFrameItems, [matchingItems, initialFilter, firstFrameItems]);
   useEffect(() => {
     if (cachedItems) return undefined;
     let cancelled = false;
@@ -4532,7 +4514,7 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
   );
 }
 
-function SearchScreen(props: {
+const SearchScreen = memo(function SearchScreen(props: {
   catalog: CatalogItem[];
   peopleWorks?: Record<string, PersonWorkRef[]>;
   onOpen: (item: CatalogItem) => void;
@@ -4541,7 +4523,7 @@ function SearchScreen(props: {
   if (props.initialFilter === 'all') return <SimpleSearchScreen catalog={props.catalog} peopleWorks={props.peopleWorks} onOpen={props.onOpen} />;
   if (props.initialFilter === 'collections') return <CollectionBrowserScreen catalog={props.catalog} onOpen={props.onOpen} />;
   return <CatalogListScreen {...props} />;
-}
+});
 
 function AdvancedSearchScreen({
   catalog,
@@ -6165,8 +6147,10 @@ function DetailModal({
   const browseAndClose = (filter: SearchFilter) => { onClose(); requestAnimationFrame(() => onBrowse(filter)); };
 
   return (
-    <Modal visible={visible} animationType="none" hardwareAccelerated statusBarTranslucent={false} onRequestClose={() => downloadSheetOpen ? setDownloadSheetOpen(false) : onClose()}>
+    <Modal visible={visible} animationType="none" hardwareAccelerated transparent={false} statusBarTranslucent navigationBarTranslucent onRequestClose={() => downloadSheetOpen ? setDownloadSheetOpen(false) : onClose()}>
       <View
+        onTouchStart={markCatalogInteraction}
+        onTouchMove={markCatalogInteraction}
         style={[
           styles.detailScreen,
           {
@@ -6179,6 +6163,8 @@ function DetailModal({
         <StatusBar style="light" />
         <ScrollView
           key={`detail-scroll:${item.type}:${item.id}`}
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={96}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.detailContent}
         >
@@ -8196,7 +8182,7 @@ function AppContent() {
       setContentResolved(true);
       dismissStartup();
     } finally {
-      nextAutoCheckRef.current = Date.now() + (remoteAccepted ? 30_000 : retryDelayRef.current);
+      nextAutoCheckRef.current = Date.now() + (remoteAccepted ? 120_000 : retryDelayRef.current);
       retryDelayRef.current = remoteAccepted ? 15_000 : Math.min(120_000, retryDelayRef.current * 2);
       contentLoadInFlightRef.current = false;
       if (showRefreshIndicator) setContentLoading(false);
@@ -8300,7 +8286,7 @@ function AppContent() {
       if (AppState.currentState === 'active') void reloadContent(true, { silent: true });
     });
     const catalogRefreshTimer = setInterval(() => {
-      if (AppState.currentState !== 'active' || contentLoadInFlightRef.current || Date.now() < nextAutoCheckRef.current) return;
+      if (AppState.currentState !== 'active' || contentLoadInFlightRef.current || isCatalogInteractionActive() || Date.now() < nextAutoCheckRef.current) return;
       void reloadContent(true, { silent: true });
     }, 5_000);
 
@@ -8317,10 +8303,11 @@ function AppContent() {
 
 
   const showDetail = useCallback((nextItem: CatalogItem) => {
-    // Paint matching local cast/overview immediately, without awaiting network or loading the full index.
-    const preview = getCatalogItemPreview(nextItem);
-    setSelectedItem(preview);
-    void loadCatalogItemDetail(nextItem).catch(() => undefined);
+    markCatalogInteraction();
+    // Commit the actionable catalog summary first. Disk/module/network work is
+    // owned by the hydration effect after the first native detail frame.
+    setDetailLoadFailed(false);
+    setSelectedItem(nextItem);
   }, []);
 
   const openRootDetail = useCallback((nextItem: CatalogItem) => {
@@ -8468,9 +8455,18 @@ function AppContent() {
     if (!summary?.detailPath || summary.detailLoaded === true) return undefined;
 
     let cancelled = false;
-    void (async () => {
-      let activeSummary = summary;
-      let fullItem = await loadCatalogItemDetail(activeSummary);
+    const frame = requestAnimationFrame(() => { void (async () => {
+      // A lazy bundled metadata module may be expensive on first access.
+      // Let the modal paint before doing that lookup or initiating disk I/O.
+      await new Promise<void>(resolve => setTimeout(resolve, 32));
+      if (cancelled) return;
+      const activeSummary = summary;
+      const preview = getCatalogItemPreview(summary);
+      if (preview !== summary && !cancelled) {
+        setSelectedItem(current => current?.id === summary.id && current.type === summary.type &&
+          current.detailPath === summary.detailPath ? mergeOpenDetailSnapshot(current, preview) : current);
+      }
+      let fullItem = preview.detailLoaded ? preview : await loadCatalogItemDetail(activeSummary);
 
       if (!fullItem && !cancelled) {
         // Detail recovery already checks the immutable shard and stable pointer.
@@ -8493,9 +8489,9 @@ function AppContent() {
 
         return mergeOpenDetailSnapshot(current, fullItem);
       });
-    })().catch(() => { if (!cancelled) setDetailLoadFailed(true); });
+    })().catch(() => { if (!cancelled) setDetailLoadFailed(true); }); });
 
-    return () => { cancelled = true; };
+    return () => { cancelled = true; cancelAnimationFrame(frame); };
   }, [selectedItem?.detailLoaded, selectedItem?.detailPath, selectedItem?.id, selectedItem?.type, detailRetry]);
 
   useEffect(() => {
@@ -9376,8 +9372,12 @@ function AppContent() {
         ) : null}
       </SafeAreaView>
       <View
+        pointerEvents={selectedItem ? 'none' : 'auto'}
+        importantForAccessibility={selectedItem ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={Boolean(selectedItem)}
         style={[
           styles.bottomNavigationSafeArea,
+          selectedItem && { opacity: 0 },
           { paddingBottom: Math.max(appInsets.bottom, 8) },
         ]}
       >
@@ -9846,9 +9846,9 @@ const styles = StyleSheet.create({
   posterRatingCompact: { bottom: 4, left: 4, gap: 2, paddingHorizontal: 4, paddingVertical: 2, borderRadius: 4 },
   posterRatingText: { color: COLORS.text, fontSize: 9, fontWeight: '800' },
   posterRatingTextCompact: { fontSize: 6 },
-  posterName: { ...rtlText, color: COLORS.text, fontSize: 11, lineHeight: 18, fontWeight: '700', letterSpacing: -0.15, marginTop: 8, width: '100%', textAlign: 'center' },
+  posterName: { ...rtlText, color: COLORS.text, fontSize: 11, lineHeight: 18, fontWeight: '700', letterSpacing: -0.15, marginTop: 8, width: '100%', minHeight: 18, textAlign: 'center' },
   posterNameCompact: { minHeight: 25, fontSize: 7.5, lineHeight: 12, marginTop: 5 },
-  posterEnglish: { color: '#777D87', fontSize: 8.5, lineHeight: 14, marginTop: 1, width: '100%', textAlign: 'center' },
+  posterEnglish: { color: '#777D87', fontSize: 8.5, lineHeight: 14, marginTop: 1, width: '100%', minHeight: 14, textAlign: 'center' },
   simpleHeader: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 28 },
   simpleHeaderTitle: { ...rtlText, color: COLORS.text, fontSize: 18, lineHeight: 27, fontWeight: '900', letterSpacing: -0.35 },
   simpleSearchHeader: { minHeight: 82, paddingHorizontal: 20, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
@@ -10023,7 +10023,7 @@ const styles = StyleSheet.create({
   noDownloadsCard: { minHeight: 145, marginTop: 8, paddingHorizontal: 22, alignItems: 'center', justifyContent: 'center', borderRadius: 14, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   noDownloadsTitle: { ...rtlText, color: COLORS.text, fontSize: 12, fontWeight: '900', marginTop: 9 },
   noDownloadsText: { ...rtlText, color: COLORS.muted, fontSize: 9, lineHeight: 17, textAlign: 'center', marginTop: 6 },
-  bottomNavigation: { height: 69, marginBottom: 0, paddingHorizontal: 5, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-around', borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.11)', backgroundColor: 'rgba(16,19,25,0.98)', shadowColor: '#000', shadowOpacity: 0.5, shadowRadius: 18, elevation: 18 },
+  bottomNavigation: { height: 69, marginBottom: 0, paddingHorizontal: 5, flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-around', borderRadius: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.11)', backgroundColor: 'rgba(16,19,25,0.98)', shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 6, elevation: 4 },
   bottomTab: { flex: 1, minHeight: 60, alignItems: 'center', justifyContent: 'center' },
   bottomTabPressed: { opacity: 0.62, transform: [{ scale: 0.97 }] },
   bottomIconWrap: { width: 37, height: 29, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },

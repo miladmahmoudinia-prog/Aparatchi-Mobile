@@ -30,11 +30,11 @@ test('Home ranks each candidate once and keeps real cross-shelf membership and s
  let calls=0;
  const rows=[{filter:'latest',title:'new'},{filter:'updated',title:'updated'},{filter:'foreign-movies',title:'foreign'}];
  const build=vm.runInNewContext(stripTypeScriptTypes(source)+';buildHomeCatalogRows',{
-  HOME_CATALOG_ROWS:rows,catalogItemTimestamp:item=>{calls++;return item.t;},isLatestMovieItem:item=>item.type==='movie',
+  HOME_CATALOG_ROWS:rows,RECENT_FEED_LIMIT:100,catalogFilterCache:new WeakMap(),catalogItemTimestamp:item=>{calls++;return item.t;},isLatestMovieItem:item=>item.type==='movie',
   isUpdatedEpisodicItem:item=>item.type==='series',summaryMatchesHomeFilter:(item,filter)=>filter==='foreign-movies'&&item.type==='movie',
  });
  const fixture=Array.from({length:7000},(_,i)=>({id:String(i),type:i%2?'movie':'series',t:i%113}));
- const expected=type=>fixture.filter(x=>x.type===type).sort((a,b)=>b.t-a.t).slice(0,10).map(i=>i.id);
+ const expected=type=>fixture.filter(x=>x.type===type).sort((a,b)=>b.t-a.t).slice(0,100).map(i=>i.id);
  const actual=build(fixture);
  assert.deepEqual(Array.from(actual[0].items,i=>i.id),expected('movie'));
  assert.deepEqual(Array.from(actual[1].items,i=>i.id),expected('series'));
@@ -52,7 +52,8 @@ test('scrolling queues speculative backup images but the primary is immediate, t
 test('Home stops speculative detail requests on gestures and pauses offscreen hero and silent refresh commits',()=>{
  const poster=app.slice(app.indexOf('const PosterCard ='),app.indexOf('function MovieCollectionSection'));
  assert.doesNotMatch(poster,/onPressIn=.*warmDetailArtwork/);
- assert.match(poster,/onPress=\{\(\) => \{ onOpen\(\); warmDetailArtwork\(item\); \}\}/);
+ assert.match(poster,/onPress=\{onOpen\}/);
+ assert.doesNotMatch(poster,/warmDetailArtwork\(item\)/);
  assert.ok(app.includes('visibleOffsetRef.current < 420 && !isCatalogInteractionActive()'));
  assert.ok(app.includes('if (initialLoad || !hadVisibleCatalog || (force && !options.silent)) setContent(visibleContent)'));
  assert.ok(app.includes('const homeStarsCache = new WeakMap'));

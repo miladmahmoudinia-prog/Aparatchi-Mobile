@@ -124,7 +124,7 @@ jobs:
           "$SIGNER" verify --print-certs /tmp/previous.apk > /tmp/previous-cert.txt
           APK=android/app/build/outputs/apk/release/app-release.apk
           "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" > /tmp/apk-badging.txt
-          grep -E "^package: name='com.aparatchi.mobile' versionCode='85' versionName='0.16.54'" /tmp/apk-badging.txt
+          grep -E "^package: name='com.aparatchi.mobile' versionCode='86' versionName='0.16.55'" /tmp/apk-badging.txt
           "$SIGNER" verify --print-certs "$APK" > /tmp/candidate-cert.txt
           grep '^Signer #1 certificate SHA-256 digest:' /tmp/previous-cert.txt > /tmp/previous-sha.txt
           grep '^Signer #1 certificate SHA-256 digest:' /tmp/candidate-cert.txt > /tmp/candidate-sha.txt
@@ -136,7 +136,7 @@ jobs:
       - name: Upload signed test APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-0.16.54-verified-korean-series-build85
+          name: apk-0.16.55-responsive-navigation-build86
           path: Aparatchi-Android-Release.apk
           if-no-files-found: error
           retention-days: 3
