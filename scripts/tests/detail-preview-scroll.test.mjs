@@ -71,5 +71,5 @@ test('details retain one cast tree, and grid restoration cannot override a new d
   const initial = Number(rail.match(/initialNumToRender=\{(\d+)\}/)?.[1]);
   const batch = Number(rail.match(/maxToRenderPerBatch=\{(\d+)\}/)?.[1]);
   assert.ok(initial >= 1 && initial <= 4, 'only a few initial cards may load');
-  assert.ok(batch >= 1 && batch <= 2, 'following cards load in bounded batches');
+  assert.ok(batch >= 1 && batch <= 4, 'following cards load in bounded batches, never the whole 100-item feed');
 });

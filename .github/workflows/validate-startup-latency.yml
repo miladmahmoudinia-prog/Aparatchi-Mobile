@@ -14,6 +14,7 @@ on:
       - 'scripts/tests/complete-startup-catalog-v42.test.mjs'
       - 'scripts/tests/startup-cache-poster-latency.test.mjs'
       - 'scripts/tests/cooperative-catalog.test.mjs'
+      - 'scripts/tests/detail-preview-scroll.test.mjs'
       - '.github/workflows/validate-startup-latency.yml'
   workflow_dispatch:
 permissions:
