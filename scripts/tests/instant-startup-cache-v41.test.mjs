@@ -18,8 +18,8 @@ test('APK carries the complete current startup navigation snapshot', () => {
 for (const count of [0, 1, 6755]) test(`startup first render with ${count} usable local items`, () => {
   const state = app.match(/const \[startupVisible, setStartupVisible\] = (useState\([^\n]+\));/)[1];
   const startupVisible = vm.runInNewContext(state, { content: { items: Array(count) }, useState: f => typeof f === 'function' ? f() : f });
-  assert.equal(startupVisible, count === 0);
-  assert.match(app, /if \(!hasBundledCatalog\) startupFallbackTimer = setTimeout/);
+  assert.equal(startupVisible, true);
+  assert.match(app, /startupFallbackTimer = setTimeout/);
 });
 
 test('complete bundled catalog remains available while disk recovery runs', () => {
@@ -46,3 +46,4 @@ test('large index cannot steal the startup path', () => {
 test('release builds refresh their bundled snapshot', () => {
   assert.ok(workflow.includes('node scripts/refresh-bundled-bootstrap.mjs'));
 });
+

@@ -28,6 +28,7 @@ function harness(overrides = {}) {
     lastContentLoadRef: { current: 0 },
     contentRef: { current: snapshot('bundled') },
     contentRevisionRef: { current: 'bundled' },
+    startupDismissedRef: { current: false },
     startupFallbackContentRef: { current: null },
     nextAutoCheckRef: { current: 0 },
     retryDelayRef: { current: 15000 },
@@ -58,16 +59,17 @@ function harness(overrides = {}) {
   return { reload, context, events };
 }
 
-test('disk growth is restored before reveal without waiting for network state', async () => {
+test('disk growth is restored while waiting for verified remote revision', async () => {
   const network = deferred();
   const h = harness({ internetIsReachable: () => network.promise });
   const running = h.reload();
   await flush();
-  assert.deepEqual(h.events.filter(([kind]) => kind === 'reveal'), [['reveal', 'cached']]);
+  assert.deepEqual(h.events.filter(([kind]) => kind === 'reveal'), []);
   assert.equal(h.context.contentRef.current.clientRevision, 'cached');
   network.resolve(true);
   await running;
   assert.equal(h.context.contentRef.current.clientRevision, 'remote');
+  assert.deepEqual(h.events.filter(([kind])=>kind==='reveal'), [['reveal','remote']]);
 });
 
 test('complete fallback cache becomes the base for cumulative live changes', async () => {
@@ -183,3 +185,4 @@ test('native splash remains until the React startup artwork is committed', () =>
   assert.ok(app.includes('SplashScreen.hideAsync()'));
   assert.ok(app.indexOf('SplashScreen.preventAutoHideAsync()') < app.indexOf('function AppContent()'));
 });
+

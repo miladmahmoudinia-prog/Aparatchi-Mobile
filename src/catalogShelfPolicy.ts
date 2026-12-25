@@ -17,9 +17,13 @@ const reviewedSeries: Array<[number,string[]]> = [
   [2022,["Under the Queen's Umbrella",'زیر چتر ملکه','슈룹']],
   [2021,['Law School','دانشکده حقوق','دانشکده ی حقوق','로스쿨']],
   [2017,['Tunnel','تونل','터널']],
+  [2025,['The Moon Flows Through the River','Moon River','طلوع ماه در رودخانه','이강에는 달이 흐른다']],
+  [2025,['Bon Appetit, Your Majesty','Bon Appétit Your Majesty','نوش جان، اعلی‌حضرت','폭군의 셰프']],
+  [2017,["I'm Not a Robot",'I Am Not a Robot','من ربات نیستم','로봇이 아니야']],
+  [2016,['Cinderella and the Four Knights','Cinderella and Four Knights','سیندرلا و چهار شوالیه','신데렐라와 네 명의 기사']],
   [2022,['Poong the Joseon Psychiatrist','پونگ روانپزشک چوسان','پونگ روان پزشک چوسان','پونگ روانشناس چوسان','조선 정신과 의사 유세풍']],
 ];
-const reviewedTitleKey = (name: unknown) => textKey(String(name ?? '').replace(/[’']/g,''));
+const reviewedTitleKey = (name: unknown) => textKey(String(name ?? '').normalize('NFKD').replace(/\p{M}+/gu,'').replace(/[’']/g,''));
 const reviewedByYear = new Map<number,Set<string>>();
 for(const [year,aliases] of reviewedSeries) {
  const set=reviewedByYear.get(year)||new Set<string>();
@@ -32,13 +36,14 @@ export const reviewedKoreanSeries = (item: CatalogItem) => {
   return Boolean(aliases && [item.name,item.nameFa].some(name=>aliases.has(reviewedTitleKey(name))));
 };
 
+const koreanTextHint = (item: CatalogItem) => /[가-힣]{2,}/u.test(String(item.name || '')) ||
+  /^(?:(?:این|یک)\s+)?(?:فیلم(?: سینمایی)?|سریال|مجموعه(?: تلویزیونی)?)\s+(?:کره(?: ای| جنوبی)?(?:\s|$|[،.,])|ساخت کره|محصول کره)|^(?:an? |the )?(?:south )?korean\s+(?:television|tv|drama|series|film|movie)\b/i.test(String(item.overview || '').replace(/\u200c/g,' ').trim());
+
 export function isRegionalClassificationPending(item: CatalogItem) {
-  if(item.type!=='series' || catalogShelfIdentity(item).korean || item.ir) return false;
-  if(item.regionalClassificationPending) return true;
-  if(item.countryCodes?.length || item.originCountryCodes?.length || knownLanguage(item.originalLanguage)) return false;
-  const overview=String(item.overview||'').replace(/\u200c/g,' ').trim();
-  return /[가-힣]{2,}/u.test(String(item.name||'')) ||
-    /^(?:(?:این|یک)\s+)?(?:سریال|مجموعه(?: تلویزیونی)?)\s+(?:کره[ ای]+|ساخت کره|محصول کره)|^(?:an? |the )?(?:south )?korean\s+(?:television|tv|drama|series)/i.test(overview);
+  if (catalogShelfIdentity(item).korean || item.ir) return false;
+  if (item.regionalClassificationPending) return true;
+  return koreanTextHint(item) || (!knownLanguage(item.originalLanguage) && !item.countryCodes?.length &&
+    (koreanLanguage(item.sourceOriginalLanguage) || koreaOnly(item.sourceCountryCodes)));
 }
 
 export function isKoreanIdentity(item: CatalogItem) {

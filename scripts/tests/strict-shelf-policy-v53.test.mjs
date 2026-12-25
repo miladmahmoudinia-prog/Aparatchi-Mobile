@@ -61,3 +61,11 @@ test('all reported Korean TV examples pass against old cached rows and remakes d
  assert.equal(isRegionalClassificationPending({...series,overview:'A man visits Korea'}),false);
  assert.equal(isRegionalClassificationPending({...series,name:'Tunnel',year:2017,regionalClassificationPending:true}),false);
 });
+
+test('reviewed aliases and suspect Korean films are classified consistently',()=>{
+ for (const [name,year] of [['Moon River',2025],['Bon Appétit Your Majesty',2025],["I'm Not a Robot",2017],['Cinderella and Four Knights',2016]]) {
+   assert.equal(isKoreanIdentity({...series,name,year,countryCodes:['US'],originalLanguage:'en',tmdbValidationVersion:7}),true,name);
+ }
+ assert.equal(isRegionalClassificationPending({...series,type:'movie',name:'Sample',overview:'این فیلم کره‌ای درباره...',countryCodes:['US'],originalLanguage:'en'}),true);
+ assert.equal(isRegionalClassificationPending({...series,type:'movie',name:'Sample',overview:'A man visits Korea'}),false);
+});

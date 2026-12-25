@@ -40,12 +40,13 @@ test('return from Recent Apps offline restores worker snapshot, without treating
   let options;
   vm.runInNewContext(resume,{reloadContent:(_,o)=>{options=o;}});
   assert.equal(options.silent,true);
-  const restore=app.slice(app.indexOf('const restoreSaved ='),app.indexOf('// Local restore owns'));
+  const restore=app.slice(app.indexOf('const restoreSaved ='),app.indexOf('const online = await onlinePromise'));
   let visible=old;
   await vm.runInNewContext(`(async()=>{${restore}})()`,{initialLoad:false,options,contentRef:{current:old}, readStartupSnapshot:d.restart().readStartupSnapshot,startupFallbackContentRef:{},applyContent:c=>{visible=c;}});
   assert.equal(visible.updatedAt,fresh.updatedAt);
 });
-test('first usable local screen never waits for network, even without a saved snapshot',()=>{
+test('cached restore does not dismiss loading before remote verification; deadline is independent',()=>{
   const app=source('App.tsx'), start=app.indexOf('const snapshot = restoreSaved ?'), end=app.indexOf('const online = await onlinePromise',start);
-  assert.ok(start>=0 && end>start);assert.match(app.slice(start,end),/if \(initialLoad && contentRef.current.items.length\) dismissStartup\(\);/);
+  assert.ok(start>=0 && end>start);assert.doesNotMatch(app.slice(start,end),/dismissStartup\(\)/); assert.match(app,/startupFallbackTimer = setTimeout/);
 });
+

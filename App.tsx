@@ -83,7 +83,7 @@ import {
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
-const APP_DISPLAY_VERSION = '0.16.55';
+const APP_DISPLAY_VERSION = '0.16.56';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -1452,7 +1452,7 @@ const filterTitle = (filter: SearchFilter) => {
 };
 
 const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
-  if (filter === 'foreign-series' && isRegionalClassificationPending(item)) return false;
+  if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
   if (isUnresolvedAnimatedSeries(item) &&
     ['iranian-series', 'foreign-series', 'korean-series'].includes(filter)) return false;
 
@@ -1504,6 +1504,7 @@ const sortForCatalogFilter = (items: CatalogItem[], _filter: SearchFilter) => {
 
 
 const RECENT_FEED_LIMIT = 100;
+const HOME_SHELF_LIMIT = 20;
 const catalogFilterCache = new WeakMap<CatalogItem[], Map<SearchFilter, CatalogItem[]>>();
 const catalogListScrollOffsets = new Map<string, number>();
 const SERVER_CATEGORY_FILTERS = new Set<SearchFilter>([
@@ -1533,7 +1534,7 @@ const strictShelfMatch = (item: CatalogItem, filter: SearchFilter) => {
   if (identity.animation === 'anime' || identity.animation === 'animation' ||
     (item.type === 'series' && identity.animation === 'pending')) return false;
   if (identity.korean !== filter.startsWith('korean-')) return false;
-  if (filter === 'foreign-series' && isRegionalClassificationPending(item)) return false;
+  if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
   let cache = strictShelfMatchCache.get(item);
   if (!cache) { cache = new Map(); strictShelfMatchCache.set(item, cache); }
   const found = cache.get(filter);
@@ -2914,9 +2915,9 @@ const HorizontalCatalog = memo(function HorizontalCatalog({
       inverted
       getItemLayout={(_, index) => ({ length: 148, offset: 148 * index, index })}
       initialNumToRender={4}
-      maxToRenderPerBatch={4}
-      updateCellsBatchingPeriod={32}
-      windowSize={5}
+      maxToRenderPerBatch={2}
+      updateCellsBatchingPeriod={40}
+      windowSize={3}
       removeClippedSubviews={false}
       nestedScrollEnabled
       keyboardShouldPersistTaps="always"
@@ -3291,30 +3292,20 @@ const ImdbTop100Section = memo(function ImdbTop100Section({
   ranking,
   catalog,
   onOpen,
+  onShowFull,
 }: {
   ranking?: ImdbTop100;
   catalog: CatalogItem[];
   onOpen: (item: CatalogItem) => void;
+  onShowFull: (type: CatalogItem['type']) => void;
 }) {
   const [selectedType, setSelectedType] = useState<CatalogItem['type']>('movie');
-  const [fullVisible, setFullVisible] = useState(false);
-  const fullScrollOffsetsRef = useRef<Record<CatalogItem['type'], number>>({ movie: 0, series: 0 });
-  const fullListRef = useRef<FlatList<ImdbTopEntry>>(null);
   const byId = useMemo(() => new Map(catalog.map((item) => [String(item.id), item])), [catalog]);
   const byImdb = useMemo(() => new Map(
     catalog.filter((item) => Boolean(item.imdb)).map((item) => [String(item.imdb).toLowerCase(), item]),
   ), [catalog]);
   const entries = selectedType === 'movie' ? ranking?.movies || [] : ranking?.series || [];
-  const rememberFullListOffset = useCallback((event: any) => {
-    markCatalogInteraction();
-    fullScrollOffsetsRef.current[selectedType] = Math.max(0, Number(event.nativeEvent.contentOffset.y || 0));
-  }, [selectedType]);
-
-  const initialImdbOffset = useMemo(() => ({
-    x: 0, y: fullScrollOffsetsRef.current[selectedType] || 0,
-  }), [selectedType, fullVisible]);
-
-  const openEntry = useCallback((entry: ImdbTopEntry, closeFull = false) => {
+  const openEntry = useCallback((entry: ImdbTopEntry) => {
     const item = findImdbTopItem(entry, byId, byImdb);
     if (!item) {
       const titles = imdbEntryTitles(entry);
@@ -3426,18 +3417,64 @@ const ImdbTop100Section = memo(function ImdbTop100Section({
 
       <Pressable
         disabled={!rankingReady}
-        onPress={() => setFullVisible(true)}
+        onPress={() => onShowFull(selectedType)}
         style={[styles.imdbFullButton, !rankingReady && { opacity: 0.45 }]}
       >
         <Ionicons name="trophy-outline" color="#090B0F" size={18} />
         <Text style={styles.imdbFullButtonText}>مشاهده رتبه‌های ۱ تا ۱۰۰</Text>
       </Pressable>
 
-      <Modal visible={fullVisible} animationType="none" hardwareAccelerated onRequestClose={() => setFullVisible(false)}>
-        <SafeAreaView style={styles.imdbFullScreen} edges={['top', 'right', 'bottom', 'left']}>
+
+    </View>
+  );
+});
+
+const ImdbRankingScreen = memo(function ImdbRankingScreen({
+  ranking, catalog, initialType, onOpen, onClose,
+}: {
+  ranking?: ImdbTop100;
+  catalog: CatalogItem[];
+  initialType: CatalogItem['type'];
+  onOpen: (item: CatalogItem) => void;
+  onClose: () => void;
+}) {
+  const [selectedType, setSelectedType] = useState(initialType);
+  const fullScrollOffsetsRef = useRef<Record<CatalogItem['type'], number>>({ movie: 0, series: 0 });
+  const fullListRef = useRef<FlatList<ImdbTopEntry>>(null);
+  const byId = useMemo(() => new Map(catalog.map((item) => [String(item.id), item])), [catalog]);
+  const byImdb = useMemo(() => new Map(
+    catalog.filter((item) => Boolean(item.imdb)).map((item) => [String(item.imdb).toLowerCase(), item]),
+  ), [catalog]);
+  const entries = selectedType === 'movie' ? ranking?.movies || [] : ranking?.series || [];
+  const rememberFullListOffset = useCallback((event: any) => {
+    markCatalogInteraction();
+    fullScrollOffsetsRef.current[selectedType] = Math.max(0, Number(event.nativeEvent.contentOffset.y || 0));
+  }, [selectedType]);
+
+  const initialImdbOffset = useMemo(() => ({
+    x: 0, y: fullScrollOffsetsRef.current[selectedType] || 0,
+  }), [selectedType]);
+
+  const openEntry = useCallback((entry: ImdbTopEntry) => {
+    const item = findImdbTopItem(entry, byId, byImdb);
+    if (!item) {
+      const titles = imdbEntryTitles(entry);
+      Alert.alert(
+        'هنوز در آپاراتچی نیست',
+        `«${titles.primary}» هنوز به آپاراتچی اضافه نشده است. بعد از اضافه‌شدن، همین پوستر مستقیم صفحهٔ آن را باز می‌کند.`,
+      );
+      return;
+    }
+    // Keep the full ranking mounted underneath the detail modal so Back returns
+    // to the exact same IMDb tab and scroll position.
+    onOpen(item);
+  }, [byId, byImdb, onOpen]);
+
+  return (
+        <SafeAreaView style={[styles.imdbFullScreen, StyleSheet.absoluteFill, { zIndex: 300, elevation: 40 }]} edges={['top', 'right', 'bottom', 'left']}>
           <StatusBar style="light" />
           <View style={styles.imdbFullHeader}>
-            <Pressable onPress={() => setFullVisible(false)} style={styles.detailCircleButton}>
+            <Pressable onPress={onClose} style={styles.detailCircleButton}>
               <Ionicons name="arrow-forward" color="#fff" size={21} />
             </Pressable>
             <View style={styles.imdbFullHeaderText}>
@@ -3468,15 +3505,15 @@ const ImdbTop100Section = memo(function ImdbTop100Section({
             onMomentumScrollEnd={rememberFullListOffset}
             contentContainerStyle={styles.imdbFullList}
             showsVerticalScrollIndicator={false}
-            initialNumToRender={8}
-            maxToRenderPerBatch={8}
-            windowSize={7}
+            initialNumToRender={5}
+            maxToRenderPerBatch={3}
+            windowSize={5}
             renderItem={({ item: entry }) => {
               const availableItem = findImdbTopItem(entry, byId, byImdb);
               const available = Boolean(availableItem);
               const titles = imdbEntryTitles(entry, availableItem);
               return (
-                <Pressable onPress={() => openEntry(entry, true)} style={styles.imdbFullRow}>
+                <Pressable onPress={() => openEntry(entry)} style={styles.imdbFullRow}>
                   <ImdbTopPoster entry={entry} item={availableItem} compact />
                   <View style={styles.imdbFullRowText}>
                     <Text numberOfLines={2} style={styles.imdbFullRowTitle}>{titles.primary}</Text>
@@ -3496,8 +3533,6 @@ const ImdbTop100Section = memo(function ImdbTop100Section({
             }}
           />
         </SafeAreaView>
-      </Modal>
-    </View>
   );
 });
 
@@ -3571,7 +3606,7 @@ const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
     if (isUpdatedEpisodicItem(item)) keepRecent(updated, item);
     for (const row of categoryRows) {
       const bucket = buckets.get(row.filter)!;
-      if (bucket.length < 10 && summaryMatchesHomeFilter(item, row.filter)) bucket.push(item);
+      if (bucket.length < HOME_SHELF_LIMIT && summaryMatchesHomeFilter(item, row.filter)) bucket.push(item);
     }
   }
   buckets.set('latest', latest.map(entry => entry.item));
@@ -3582,7 +3617,7 @@ const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
   cache.set('latest', buckets.get('latest')!);
   cache.set('updated', buckets.get('updated')!);
   // Repetition across different shelves is intentional; operator variants remain distinct.
-  return HOME_CATALOG_ROWS.map(row => ({ ...row, items: buckets.get(row.filter) || [] }));
+  return HOME_CATALOG_ROWS.map(row => ({ ...row, items: (buckets.get(row.filter) || []).slice(0, HOME_SHELF_LIMIT) }));
 };
 
 const HomeCatalogSection = memo(function HomeCatalogSection({
@@ -3621,6 +3656,7 @@ const HomeScreen = memo(function HomeScreen({
   onOpen,
   onBrowse,
   onMenu,
+  onShowImdb,
   initialScrollOffset,
   onScrollOffset,
   scrollToTopSignal,
@@ -3635,6 +3671,7 @@ const HomeScreen = memo(function HomeScreen({
   onOpen: (item: CatalogItem) => void;
   onBrowse: (filter: SearchFilter) => void;
   onMenu: () => void;
+  onShowImdb: (type: CatalogItem['type']) => void;
   initialScrollOffset: number;
   onScrollOffset: (offset: number) => void;
   scrollToTopSignal: number;
@@ -3684,6 +3721,7 @@ const HomeScreen = memo(function HomeScreen({
         ranking={imdbTop100}
         catalog={catalog}
         onOpen={onOpen}
+        onShowFull={onShowImdb}
       />
       {eagerRows.map((row) => (
         <HomeCatalogSection
@@ -3696,7 +3734,7 @@ const HomeScreen = memo(function HomeScreen({
         />
       ))}
     </>
-  ), [catalog, eagerRows, featuredPeople, imdbTop100, isActive, newest, onBrowse, onOpen, canAutoAdvance]);
+  ), [catalog, eagerRows, featuredPeople, imdbTop100, isActive, newest, onBrowse, onOpen, canAutoAdvance, onShowImdb]);
 
   const renderHomeRow = useCallback(({ item: row }: { item: HomeCatalogRow }) => (
     <HomeCatalogSection
@@ -3758,11 +3796,11 @@ const HomeScreen = memo(function HomeScreen({
         style={styles.homeScroll}
         contentContainerStyle={styles.homeContent}
         showsVerticalScrollIndicator={false}
-        initialNumToRender={4}
-        maxToRenderPerBatch={3}
-        updateCellsBatchingPeriod={24}
-        windowSize={7}
-        removeClippedSubviews={false}
+        initialNumToRender={2}
+        maxToRenderPerBatch={2}
+        updateCellsBatchingPeriod={40}
+        windowSize={5}
+        removeClippedSubviews={Platform.OS === 'android'}
         keyboardShouldPersistTaps="always"
         onScrollBeginDrag={markCatalogInteraction}
         onScroll={rememberVisibleOffset}
@@ -7855,7 +7893,7 @@ const BottomNavigation = memo(function BottomNavigation({ active, onChange }: { 
 });
 
 function StartupScreen() {
-  const reveal = useRef(new Animated.Value(0)).current;
+  const reveal = useRef(new Animated.Value(0.8)).current;
 
   useEffect(() => {
     const animation = Animated.timing(reveal, {
@@ -7900,7 +7938,8 @@ function StartupScreen() {
         <Text style={styles.startupArtworkTagline}>دنیای فیلم و سریال در آپاراتچی</Text>
       </Animated.View>
       <Animated.View style={[styles.startupArtworkLoading, { opacity: reveal }]}>
-        <View style={styles.startupArtworkLoadingLine} />
+        <ActivityIndicator color={COLORS.gold} size="large" />
+        <View style={[styles.startupArtworkLoadingLine, { marginTop: 16 }]} />
         <Text style={styles.startupArtworkLoadingText}>در حال دریافت تازه‌ترین‌های آپاراتچی…</Text>
       </Animated.View>
     </View>
@@ -7942,6 +7981,7 @@ function AppContent() {
   const [searchFilter, setSearchFilter] = useState<SearchFilter>('all');
   const [searchMounted, setSearchMounted] = useState(false);
   const [browseContent, setBrowseContent] = useState<LoadedContent | null>(null);
+  const [imdbRoute, setImdbRoute] = useState<CatalogItem['type'] | null>(null);
   const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null);
   const [detailLoadFailed, setDetailLoadFailed] = useState(false);
   const [detailRetry, setDetailRetry] = useState(0);
@@ -7961,7 +8001,7 @@ function AppContent() {
   const [contentResolved, setContentResolved] = useState(() => content.items.length > 0);
   const [contentLoading, setContentLoading] = useState(false);
   const [contentOffline, setContentOffline] = useState(false);
-  const [startupVisible, setStartupVisible] = useState(() => content.items.length === 0);
+  const [startupVisible, setStartupVisible] = useState(true);
   const [homeScrollTopSignal, setHomeScrollTopSignal] = useState(0);
   const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
   const downloadsRef = useRef<DownloadRecord[]>([]);
@@ -7995,6 +8035,7 @@ function AppContent() {
   const activeTabRef = useRef<MainTab>('home');
   const navigationStateRef = useRef({
     activeTab,
+    imdbRoute,
     menuOpen,
     operatorGateRequest,
     operatorWebRequest,
@@ -8012,6 +8053,7 @@ function AppContent() {
   activeTabRef.current = activeTab;
   navigationStateRef.current = {
     activeTab,
+    imdbRoute,
     menuOpen,
     operatorGateRequest,
     operatorWebRequest,
@@ -8110,7 +8152,7 @@ function AppContent() {
       // The first usable catalog must be committed before the startup cover is
       // dismissed. Deferring this initial render could briefly expose the false
       // "catalog is empty" screen. Only later background refreshes are non-urgent.
-      if (initialLoad || !hadVisibleCatalog || (force && !options.silent)) setContent(visibleContent);
+      if ((initialLoad && !startupDismissedRef.current) || !hadVisibleCatalog || (force && !options.silent)) setContent(visibleContent);
       else commitCatalogWhenIdle(() => {
         if (contentRef.current === visibleContent) startTransition(() => setContent(visibleContent));
       });
@@ -8139,8 +8181,8 @@ function AppContent() {
         startupFallbackContentRef.current = cachedContent;
         applyContent(cachedContent);
       }
-      // Local restore owns the first screen; network freshness never gates it.
-      if (initialLoad && contentRef.current.items.length) dismissStartup();
+      // Prefer the verified current revision before revealing Home; the independent
+      // 4.5-second startup deadline still guarantees offline/cached access.
       const online = await onlinePromise;
       setContentOffline(!online);
 
@@ -8182,7 +8224,7 @@ function AppContent() {
       setContentResolved(true);
       dismissStartup();
     } finally {
-      nextAutoCheckRef.current = Date.now() + (remoteAccepted ? 120_000 : retryDelayRef.current);
+      nextAutoCheckRef.current = Date.now() + (remoteAccepted ? 45_000 : retryDelayRef.current);
       retryDelayRef.current = remoteAccepted ? 15_000 : Math.min(120_000, retryDelayRef.current * 2);
       contentLoadInFlightRef.current = false;
       if (showRefreshIndicator) setContentLoading(false);
@@ -8225,7 +8267,7 @@ function AppContent() {
       // Even on a cold/offline install, never trap the user behind Splash.
     }
     // Emergency escape for failed disk/network operations, not a launch delay.
-    if (!hasBundledCatalog) startupFallbackTimer = setTimeout(() => {
+    startupFallbackTimer = setTimeout(() => {
       if (startupDismissedRef.current) return;
       const fallback = startupFallbackContentRef.current;
       if (!contentRef.current.items.length && fallback?.items.length) {
@@ -8346,6 +8388,7 @@ function AppContent() {
       if (state.selectedPerson) { setSelectedPerson(null); return true; }
       if (state.videoRequest) { setVideoRequest(null); return true; }
       if (state.selectedItem) { closeOrBackDetail(); return true; }
+      if (state.imdbRoute) { setImdbRoute(null); return true; }
       if (state.activeTab === 'search' && collectionBrowserBackHandler?.()) return true;
 
       if (state.activeTab === 'downloads' && state.downloadsReturnItem) {
@@ -8778,6 +8821,7 @@ function AppContent() {
   };
 
   const openCatalogFilter = useCallback((filter: SearchFilter) => {
+    setImdbRoute(null);
     if (filter === 'mobile-operator') return;
     const state = navigationStateRef.current;
     setSearchReturnTab(state.activeTab === 'search' ? 'categories' : state.activeTab);
@@ -8795,6 +8839,8 @@ function AppContent() {
   }, []);
   const reloadHomeContent = useCallback(() => { void reloadContent(true); }, [content.items.length, dismissStartup]);
   const openMainMenu = useCallback(() => setMenuOpen(true), []);
+  const openImdbRanking = useCallback((type: CatalogItem['type']) => { markCatalogInteraction(); setImdbRoute(type); }, []);
+  const closeImdbRanking = useCallback(() => setImdbRoute(null), []);
 
   useEffect(() => {
     if (activeTab !== 'categories' || categoriesMounted) return undefined;
@@ -8803,6 +8849,7 @@ function AppContent() {
   }, [activeTab, categoriesMounted]);
 
   const handleBottomTabChange = useCallback((tab: MainTab) => {
+    setImdbRoute(null);
     detailHistoryRef.current = [];
     setSelectedItem(null);
     if (tab === activeTabRef.current) {
@@ -9285,12 +9332,12 @@ function AppContent() {
       >
         <View style={styles.tabScene}>
         <View
-          pointerEvents={activeTab === 'home' ? 'auto' : 'none'}
-          importantForAccessibility={activeTab === 'home' ? 'auto' : 'no-hide-descendants'}
-          accessibilityElementsHidden={activeTab !== 'home'}
+          pointerEvents={activeTab === 'home' && !imdbRoute ? 'auto' : 'none'}
+          importantForAccessibility={activeTab === 'home' && !imdbRoute ? 'auto' : 'no-hide-descendants'}
+          accessibilityElementsHidden={activeTab !== 'home' || !!imdbRoute}
           style={[styles.tabScene, activeTab !== 'home' && styles.categorySceneHidden]}
         >
-          <HomeScreen
+          {!startupVisible ? <HomeScreen
             catalog={content.items}
             imdbTop100={content.imdbTop100}
             featuredPeople={content.featuredPeople || EMPTY_FEATURED_PEOPLE}
@@ -9298,13 +9345,14 @@ function AppContent() {
             onOpen={openRootDetail}
             onBrowse={openCatalogFilter}
             onMenu={openMainMenu}
+            onShowImdb={openImdbRanking}
             initialScrollOffset={homeScrollOffsetRef.current}
             onScrollOffset={rememberHomeScrollOffset}
             scrollToTopSignal={homeScrollTopSignal}
-            isActive={activeTab === 'home' && !selectedItem && !selectedPerson && !videoRequest}
+            isActive={activeTab === 'home' && !imdbRoute && !selectedItem && !selectedPerson && !videoRequest}
             contentResolved={contentResolved}
             contentOffline={contentOffline}
-          />
+          /> : null}
         </View>
         {categoriesMounted ? (
           <View
@@ -9372,12 +9420,12 @@ function AppContent() {
         ) : null}
       </SafeAreaView>
       <View
-        pointerEvents={selectedItem ? 'none' : 'auto'}
-        importantForAccessibility={selectedItem ? 'no-hide-descendants' : 'auto'}
-        accessibilityElementsHidden={Boolean(selectedItem)}
+        pointerEvents={selectedItem || imdbRoute ? 'none' : 'auto'}
+        importantForAccessibility={selectedItem || imdbRoute ? 'no-hide-descendants' : 'auto'}
+        accessibilityElementsHidden={Boolean(selectedItem || imdbRoute)}
         style={[
           styles.bottomNavigationSafeArea,
-          selectedItem && { opacity: 0 },
+          (selectedItem || imdbRoute) && { opacity: 0 },
           { paddingBottom: Math.max(appInsets.bottom, 8) },
         ]}
       >
@@ -9386,6 +9434,10 @@ function AppContent() {
           onChange={handleBottomTabChange}
         />
       </View>
+      {imdbRoute ? (
+        <ImdbRankingScreen ranking={content.imdbTop100} catalog={content.items} initialType={imdbRoute}
+          onOpen={openRootDetail} onClose={closeImdbRanking} />
+      ) : null}
       {videoRequest ? <View pointerEvents="none" style={styles.playerRouteBackdrop} /> : null}
       <VpnBlockModal
         visible={vpnWarningVisible}
@@ -9820,7 +9872,7 @@ const styles = StyleSheet.create({
   collectionCurrentText: { ...rtlText, color: '#fff', fontSize: 7.5, fontWeight: '900', textAlign: 'center' },
   collectionYear: { position: 'absolute', right: 8, bottom: 7, color: '#fff', fontSize: 8.5, fontWeight: '900' },
   collectionMovieName: { ...rtlText, width: '100%', color: COLORS.text, fontSize: 10, lineHeight: 16, fontWeight: '800', marginTop: 7, minHeight: 31, textAlign: 'center' },
-  horizontalCatalogList: { flexGrow: 0 },
+  horizontalCatalogList: { flexGrow: 0, height: 254 },
   horizontalCatalog: { gap: 11, paddingHorizontal: 18, paddingTop: 14 },
   posterCard: { width: 137, alignItems: 'center' },
   posterCardPressed: { opacity: 0.86, transform: [{ scale: 0.985 }] },

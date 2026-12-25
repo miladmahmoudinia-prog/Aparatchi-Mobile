@@ -24,12 +24,18 @@ test('public publication endpoint can certify a catalog while the private origin
 });
 test('detail owns bottom navigation and opaque fullscreen modal while root navigation is hidden',()=>{
   assert.match(app,/hardwareAccelerated transparent=\{false\} statusBarTranslucent navigationBarTranslucent/);
-  assert.match(app,/pointerEvents=\{selectedItem \? 'none' : 'auto'\}/);
-  assert.match(app,/selectedItem && \{ opacity: 0 \}/);
+  assert.match(app,/pointerEvents=\{selectedItem \|\| imdbRoute \? 'none' : 'auto'\}/);
+  assert.match(app,/\(selectedItem \|\| imdbRoute\) && \{ opacity: 0 \}/);
 });
 test('background refresh does not start during a gesture; IMDb avoids delayed double offset restoration',()=>{
   assert.match(app,/contentLoadInFlightRef\.current \|\| isCatalogInteractionActive\(\) \|\| Date\.now\(\)/);
-  assert.match(app,/remoteAccepted \? 120_000 : retryDelayRef\.current/);
+  assert.match(app,/remoteAccepted \? 45_000 : retryDelayRef\.current/);
   assert.match(app,/contentOffset=\{initialImdbOffset\}/);
   assert.doesNotMatch(app,/setTimeout\(\(\) => fullListRef\.current\?\.scrollToOffset/);
+});
+
+test('IMDb full ranking is a root screen rather than a nested native modal',()=>{
+  const preview=app.slice(app.indexOf('const ImdbTop100Section ='),app.indexOf('const ImdbRankingScreen ='));
+  assert.doesNotMatch(preview,/<Modal/);
+  assert.match(app, /<ImdbRankingScreen ranking=/);
 });
