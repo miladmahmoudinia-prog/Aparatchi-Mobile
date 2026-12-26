@@ -15,13 +15,14 @@ test('a reopened Detail always starts at the top', () => {
   assert.ok(app.includes('}, [item?.id, visible]);'));
 });
 
-test('Detail uses provider insets on its first native Modal frame', () => {
+test('Detail shares root insets instead of creating a second native window', () => {
   const detailStart = app.indexOf('function DetailModal({');
   const detailEnd = app.indexOf('function PersonProfileModal({', detailStart);
   const detail = app.slice(detailStart, detailEnd);
-  assert.ok(detail.includes('const detailInsets = useSafeAreaInsets();'));
-  assert.ok(detail.includes('paddingTop: detailInsets.top'));
-  assert.ok(!detail.includes('<SafeAreaView style={styles.detailScreen}'));
+  assert.doesNotMatch(detail, /<Modal|detailInsets|<BottomNavigation/);
+  assert.ok(detail.includes('style={styles.detailScreen}'));
+  assert.ok(detail.includes('style={styles.detailScroll}'));
+  assert.equal((app.match(/<BottomNavigation\\b/g)||[]).length,1);
 });
 
 test('poster navigation commits before catalog-wide secondary sections', () => {
@@ -52,3 +53,4 @@ test('bundled startup catalog has uncapped first-paint detail previews', () => {
   assert.ok(items.filter((item) => item.type === 'movie' && (item.downloads?.length || item.streamUrl)).length > 4000);
   assert.ok(items.filter((item) => item.type === 'series').every((item) => !item.downloads || item.downloads.length <= 1));
 });
+

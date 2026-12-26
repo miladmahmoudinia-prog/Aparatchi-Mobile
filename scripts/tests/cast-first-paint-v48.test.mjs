@@ -22,10 +22,18 @@ test('public publication endpoint can certify a catalog while the private origin
   assert.ok(service.includes('candidate === manifestUrl || /raw'));
   assert.ok(config.includes('https://miladmahmoudinia-prog.github.io/Aparatchi-Content/'));
 });
-test('detail owns bottom navigation and opaque fullscreen modal while root navigation is hidden',()=>{
-  assert.match(app,/hardwareAccelerated transparent=\{false\} statusBarTranslucent navigationBarTranslucent/);
-  assert.match(app,/pointerEvents=\{selectedItem \|\| imdbRoute \? 'none' : 'auto'\}/);
-  assert.match(app,/\(selectedItem \|\| imdbRoute\) && \{ opacity: 0 \}/);
+test('one persistent root navigation cannot be displaced by detail hydration or IMDb',()=>{
+  const detail=app.slice(app.indexOf('function DetailModal({'),app.indexOf('function PersonProfileModal({'));
+  const root=app.slice(app.indexOf('function AppContent('));
+  assert.doesNotMatch(detail,/<Modal|<BottomNavigation|detailInsets/);
+  assert.match(detail,/style=\{styles.detailScreen\}/);
+  assert.match(detail,/style=\{styles.detailScroll\}/);
+  assert.equal((app.match(/<BottomNavigation\b/g)||[]).length,1);
+  assert.match(root,/<\/SafeAreaView>\s*<View style=\{\[styles.bottomNavigationSafeArea, \{ paddingBottom: Math.max\(appInsets.bottom, 8\) \}\]\}>/);
+  assert.ok(root.indexOf('<ImdbRankingScreen ranking=') < root.indexOf('<DetailModal'));
+  assert.ok(root.indexOf('<DetailModal') < root.indexOf('<BottomNavigation'));
+  assert.match(app,/bottomNavigationSafeArea: \{ flexShrink: 0/);
+  assert.match(app,/detailScreen: \{ \.\.\.absoluteFillObject, zIndex: 400/);
 });
 test('background refresh does not start during a gesture; IMDb avoids delayed double offset restoration',()=>{
   assert.match(app,/contentLoadInFlightRef\.current \|\| isCatalogInteractionActive\(\) \|\| Date\.now\(\)/);

@@ -81,7 +81,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-const APP_DISPLAY_VERSION = '0.16.57';
+const APP_DISPLAY_VERSION = '0.16.58';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -3428,13 +3428,14 @@ const ImdbTop100Section = memo(function ImdbTop100Section({
 });
 
 const ImdbRankingScreen = memo(function ImdbRankingScreen({
-  ranking, catalog, initialType, onOpen, onClose,
+  ranking, catalog, initialType, onOpen, onClose, obscured,
 }: {
   ranking?: ImdbTop100;
   catalog: CatalogItem[];
   initialType: CatalogItem['type'];
   onOpen: (item: CatalogItem) => void;
   onClose: () => void;
+  obscured: boolean;
 }) {
   const [selectedType, setSelectedType] = useState(initialType);
   const fullScrollOffsetsRef = useRef<Record<CatalogItem['type'], number>>({ movie: 0, series: 0 });
@@ -3463,14 +3464,16 @@ const ImdbRankingScreen = memo(function ImdbRankingScreen({
       );
       return;
     }
-    // Keep the full ranking mounted underneath the detail modal so Back returns
+    // Keep the full ranking mounted underneath the detail route so Back returns
     // to the exact same IMDb tab and scroll position.
     onOpen(item);
   }, [byId, byImdb, onOpen]);
 
   return (
-        <SafeAreaView style={[styles.imdbFullScreen, StyleSheet.absoluteFill, { zIndex: 300, elevation: 40 }]} edges={['top', 'right', 'bottom', 'left']}>
-          <StatusBar style="light" />
+        <View style={[styles.imdbFullScreen, StyleSheet.absoluteFill, { zIndex: 300, elevation: 4 }]}
+          pointerEvents={obscured ? 'none' : 'auto'}
+          importantForAccessibility={obscured ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={obscured}>
           <View style={styles.imdbFullHeader}>
             <Pressable onPress={onClose} style={styles.detailCircleButton}>
               <Ionicons name="arrow-forward" color="#fff" size={21} />
@@ -3530,7 +3533,7 @@ const ImdbRankingScreen = memo(function ImdbRankingScreen({
               );
             }}
           />
-        </SafeAreaView>
+        </View>
   );
 });
 
@@ -6072,8 +6075,6 @@ function RelatedTitlesSection({
 }
 
 function DetailModal({
-  activeTab,
-  onTabChange,
   item,
   catalog,
   visible,
@@ -6094,8 +6095,6 @@ function DetailModal({
   detailLoadFailed,
   onRetryDetail,
 }: {
-  activeTab: MainTab;
-  onTabChange: (tab: MainTab) => void;
   item: CatalogItem | null;
   detailLoadFailed: boolean;
   onRetryDetail: () => void;
@@ -6136,11 +6135,8 @@ function DetailModal({
   const [downloadInitialGroup, setDownloadInitialGroup] = useState<string | null>(null);
   const [relatedSelectionSeed, setRelatedSelectionSeed] = useState(0);
   const [secondaryDetailReady, setSecondaryDetailReady] = useState(false);
-  // DetailModal stays mounted while hidden, so these provider-level insets are
-  // already known before the native Modal's first frame. SafeAreaView inside a
-  // freshly presented Modal can report zero first and apply the top inset on a
-  // later layout pass, which visibly nudges the whole page downward.
-  const detailInsets = useSafeAreaInsets();
+  // Detail is a route inside the already inset-adjusted root tab viewport.
+  // Never create another native window or compute another bottom safe area.
 
   useEffect(() => {
     setDownloadSheetOpen(false);
@@ -6162,7 +6158,7 @@ function DetailModal({
       .filter((url): url is string => Boolean(isSafeHttpUrl(url)));
     if (urls.length) void Image.prefetch(urls).catch(() => undefined);
   }, [item?.id, item?.people, visible]);
-  if (!item) return null;
+  if (!item || !visible) return null;
 
   // Movie summaries now carry a compact actionable media preview. Do not hide
   // those real links while the richer detail shard is still hydrating.
@@ -6180,24 +6176,16 @@ function DetailModal({
   ));
   const hasPlayableStream = playableVersionsFor(item).length > 0;
 
-  const browseAndClose = (filter: SearchFilter) => { onClose(); requestAnimationFrame(() => onBrowse(filter)); };
+  const browseAndClose = (filter: SearchFilter) => onBrowse(filter);
 
   return (
-    <Modal visible={visible} animationType="none" hardwareAccelerated transparent={false} statusBarTranslucent navigationBarTranslucent onRequestClose={() => downloadSheetOpen ? setDownloadSheetOpen(false) : onClose()}>
       <View
         onTouchStart={markCatalogInteraction}
         onTouchMove={markCatalogInteraction}
-        style={[
-          styles.detailScreen,
-          {
-            paddingTop: detailInsets.top,
-            paddingRight: detailInsets.right,
-            paddingLeft: detailInsets.left,
-          },
-        ]}
+        style={styles.detailScreen}
       >
-        <StatusBar style="light" />
         <ScrollView
+          style={styles.detailScroll}
           key={`detail-scroll:${item.type}:${item.id}`}
           onScroll={markCatalogInteraction}
           scrollEventThrottle={96}
@@ -6292,10 +6280,7 @@ function DetailModal({
             ) : null}
           </View>
         </ScrollView>
-        <View style={[styles.bottomNavigationSafeArea, { paddingBottom: Math.max(detailInsets.bottom, 8) }]}>
-          <BottomNavigation active={activeTab} onChange={onTabChange} />
-        </View>
-        <DownloadOptionsModal
+        {downloadSheetOpen ? <DownloadOptionsModal
           item={item}
           visible={downloadSheetOpen}
           initialGroupId={downloadInitialGroup}
@@ -6305,9 +6290,8 @@ function DetailModal({
           onOperatorOpen={onOperatorOpen}
           vpnActive={vpnActive}
           onVpnRetry={onVpnRetry}
-        />
+        /> : null}
       </View>
-    </Modal>
   );
 }
 
@@ -9276,6 +9260,10 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
         edges={['top', 'right', 'left']}
       >
         <View style={styles.tabScene}>
+        <View style={styles.tabScene}
+          pointerEvents={selectedItem || imdbRoute ? 'none' : 'auto'}
+          importantForAccessibility={selectedItem || imdbRoute ? 'no-hide-descendants' : 'auto'}
+          accessibilityElementsHidden={Boolean(selectedItem || imdbRoute)}>
         <View
           pointerEvents={activeTab === 'home' && !imdbRoute ? 'auto' : 'none'}
           importantForAccessibility={activeTab === 'home' && !imdbRoute ? 'auto' : 'no-hide-descendants'}
@@ -9358,48 +9346,11 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
           </View>
         ) : null}
         </View>
-        {contentLoading ? (
-          <View pointerEvents="none" style={styles.refreshIndicator}>
-            <ActivityIndicator color={COLORS.gold} size="small" />
-          </View>
-        ) : null}
-      </SafeAreaView>
-      <View
-        pointerEvents={selectedItem || imdbRoute ? 'none' : 'auto'}
-        importantForAccessibility={selectedItem || imdbRoute ? 'no-hide-descendants' : 'auto'}
-        accessibilityElementsHidden={Boolean(selectedItem || imdbRoute)}
-        style={[
-          styles.bottomNavigationSafeArea,
-          (selectedItem || imdbRoute) && { opacity: 0 },
-          { paddingBottom: Math.max(appInsets.bottom, 8) },
-        ]}
-      >
-        <BottomNavigation
-          active={activeTab}
-          onChange={handleBottomTabChange}
-        />
-      </View>
       {imdbRoute ? (
         <ImdbRankingScreen ranking={content.imdbTop100} catalog={content.items} initialType={imdbRoute}
-          onOpen={openRootDetail} onClose={closeImdbRanking} />
+          onOpen={openRootDetail} onClose={closeImdbRanking} obscured={Boolean(selectedItem)} />
       ) : null}
-      {videoRequest ? <View pointerEvents="none" style={styles.playerRouteBackdrop} /> : null}
-      <VpnBlockModal
-        visible={vpnWarningVisible}
-        checking={vpnChecking}
-        onRetry={() => { void refreshVpnState(true); }}
-        onContinue={() => setVpnWarningVisible(false)}
-      />
-      <SideMenuModal
-        visible={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        onBrowse={openCatalogFilter}
-        onCategories={() => handleBottomTabChange('categories')}
-        onHome={() => handleBottomTabChange('home')}
-      />
       <DetailModal
-        activeTab={activeTab}
-        onTabChange={handleBottomTabChange}
         detailLoadFailed={detailLoadFailed}
         onRetryDetail={() => setDetailRetry((attempt) => attempt + 1)}
         item={selectedItem}
@@ -9423,6 +9374,33 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
         onBrowse={openCatalogFilter}
         vpnActive={vpnActive}
         onVpnRetry={() => { void refreshVpnState(false); }}
+      />
+        </View>
+        {contentLoading ? (
+          <View pointerEvents="none" style={styles.refreshIndicator}>
+            <ActivityIndicator color={COLORS.gold} size="small" />
+          </View>
+        ) : null}
+      </SafeAreaView>
+      <View style={[styles.bottomNavigationSafeArea, { paddingBottom: Math.max(appInsets.bottom, 8) }]}>
+        <BottomNavigation
+          active={activeTab}
+          onChange={handleBottomTabChange}
+        />
+      </View>
+      {videoRequest ? <View pointerEvents="none" style={styles.playerRouteBackdrop} /> : null}
+      <VpnBlockModal
+        visible={vpnWarningVisible}
+        checking={vpnChecking}
+        onRetry={() => { void refreshVpnState(true); }}
+        onContinue={() => setVpnWarningVisible(false)}
+      />
+      <SideMenuModal
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        onBrowse={openCatalogFilter}
+        onCategories={() => handleBottomTabChange('categories')}
+        onHome={() => handleBottomTabChange('home')}
       />
       <PersonProfileModal
         person={selectedPerson}
@@ -9505,12 +9483,12 @@ const absoluteFillObject = {
 const styles = StyleSheet.create({
   app: { flex: 1, backgroundColor: COLORS.background },
   safeArea: { flex: 1, backgroundColor: COLORS.background },
-  tabScene: { flex: 1 },
+  tabScene: { flex: 1, minHeight: 0 },
   categorySceneHidden: { opacity: 0 },
   routeTransitionCover: { ...absoluteFillObject, zIndex: 850, elevation: 850, backgroundColor: '#05070A' },
   playerRouteBackdrop: { ...absoluteFillObject, zIndex: 900, elevation: 1000, backgroundColor: '#000' },
   globalMenuButton: { position: 'absolute', top: 10, right: 14, zIndex: 30, width: 44, height: 44, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(17,21,28,0.96)', borderWidth: 1, borderColor: COLORS.border },
-  bottomNavigationSafeArea: { backgroundColor: COLORS.background, paddingHorizontal: 10, paddingTop: 6, zIndex: 120, elevation: 30 },
+  bottomNavigationSafeArea: { flexShrink: 0, backgroundColor: COLORS.background, paddingHorizontal: 10, paddingTop: 6, zIndex: 120, elevation: 30 },
   screen: { flex: 1, backgroundColor: COLORS.background },
   initialLoading: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 30, backgroundColor: COLORS.background },
   startupProjectionistScene: { width: 340, height: 270, position: 'relative', overflow: 'hidden', borderRadius: 28, backgroundColor: '#090A0D', borderWidth: 1, borderColor: 'rgba(216,180,90,0.22)' },
@@ -9895,7 +9873,8 @@ const styles = StyleSheet.create({
   largeEmptyIcon: { width: 74, height: 74, borderRadius: 25, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(216,180,90,0.08)', borderWidth: 1, borderColor: 'rgba(216,180,90,0.22)' },
   largeEmptyTitle: { ...rtlText, color: COLORS.text, fontSize: 17, fontWeight: '900', marginTop: 18 },
   largeEmptyText: { ...rtlText, color: COLORS.muted, fontSize: 11, lineHeight: 20, textAlign: 'center', marginTop: 8 },
-  detailScreen: { flex: 1, backgroundColor: COLORS.background },
+  detailScreen: { ...absoluteFillObject, zIndex: 400, elevation: 5, backgroundColor: COLORS.background },
+  detailScroll: { flex: 1, minHeight: 0 },
   detailContent: { paddingBottom: 36 },
   detailHero: { height: 410, justifyContent: 'flex-end' },
   detailTopBar: { position: 'absolute', top: 0, left: 0, right: 0, minHeight: 66, paddingHorizontal: 16, paddingTop: 12, flexDirection: 'row-reverse', justifyContent: 'space-between' },
