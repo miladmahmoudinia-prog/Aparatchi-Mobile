@@ -64,7 +64,7 @@ export default function StartupScreen({ onArtworkReady }: { onArtworkReady?: () 
 
 const rtlText = { writingDirection: 'rtl' as const, textAlign: 'right' as const, includeFontPadding: false };
 const styles = StyleSheet.create({
-  startupOverlay: { ...StyleSheet.absoluteFillObject, zIndex: 5000, elevation: 5000, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: '#05070A' },
+  startupOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 5000, elevation: 5000, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: '#05070A' },
   startupArtworkBrand: { position: 'absolute', top: '24%', left: 24, right: 24, alignItems: 'center' },
   startupArtworkLogo: { width: 88, height: 88, borderRadius: 28, borderWidth: 1, borderColor: 'rgba(216,180,90,0.52)', shadowColor: '#D8B45A', shadowOpacity: 0.24, shadowRadius: 18, elevation: 8 },
   startupArtworkTitle: { ...rtlText, color: '#F7F2E8', fontSize: 34, lineHeight: 46, fontWeight: '900', textAlign: 'center', marginTop: 14, textShadowColor: 'rgba(0,0,0,0.88)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 12 },
