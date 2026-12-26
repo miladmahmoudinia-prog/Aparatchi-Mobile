@@ -16,7 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, createVideoPlayer, useVideoPlayer } from 'expo-video';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import * as SplashScreen from 'expo-splash-screen';
+import StartupScreen from './src/StartupScreen';
 import * as WebBrowser from 'expo-web-browser';
 import AparatchiCustomTab from './modules/aparatchi-custom-tab/src';
 import {
@@ -81,9 +81,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-void SplashScreen.preventAutoHideAsync().catch(() => undefined);
-
-const APP_DISPLAY_VERSION = '0.16.56';
+const APP_DISPLAY_VERSION = '0.16.57';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -7892,59 +7890,6 @@ const BottomNavigation = memo(function BottomNavigation({ active, onChange }: { 
   );
 });
 
-function StartupScreen() {
-  const reveal = useRef(new Animated.Value(0.8)).current;
-
-  useEffect(() => {
-    const animation = Animated.timing(reveal, {
-      toValue: 1,
-      duration: 900,
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [reveal]);
-
-  const brandTranslate = reveal.interpolate({
-    inputRange: [0, 1],
-    outputRange: [18, 0],
-  });
-
-  return (
-    <View style={styles.startupOverlay}>
-      <Image
-        source={require('./assets/splash-cinema-v2.png')}
-        style={StyleSheet.absoluteFill}
-        contentFit="cover"
-        cachePolicy="memory"
-        transition={0}
-      />
-      <LinearGradient
-        colors={['rgba(7,9,12,0.30)', 'rgba(7,9,12,0.02)', 'rgba(7,9,12,0.48)']}
-        style={StyleSheet.absoluteFill}
-        pointerEvents="none"
-      />
-      <Animated.View
-        style={[
-          styles.startupArtworkBrand,
-          {
-            opacity: reveal,
-            transform: [{ translateY: brandTranslate }],
-          },
-        ]}
-      >
-        <Image source={require('./assets/aparatchi-logo-transparent.png')} style={styles.startupArtworkLogo} contentFit="contain" />
-        <Text style={styles.startupArtworkTitle}>آپاراتچی</Text>
-        <Text style={styles.startupArtworkTagline}>دنیای فیلم و سریال در آپاراتچی</Text>
-      </Animated.View>
-      <Animated.View style={[styles.startupArtworkLoading, { opacity: reveal }]}>
-        <ActivityIndicator color={COLORS.gold} size="large" />
-        <View style={[styles.startupArtworkLoadingLine, { marginTop: 16 }]} />
-        <Text style={styles.startupArtworkLoadingText}>در حال دریافت تازه‌ترین‌های آپاراتچی…</Text>
-      </Animated.View>
-    </View>
-  );
-}
 
 const mergeOpenDetailSnapshot = (current: CatalogItem, incoming: CatalogItem): CatalogItem => {
   // Once Detail is visible, background index/detail hydration may enrich actions
@@ -7974,7 +7919,7 @@ const mergeOpenDetailSnapshot = (current: CatalogItem, incoming: CatalogItem): C
 
 const STARTUP_MIN_VISIBLE_MS = 0;
 
-function AppContent() {
+function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
   const appInsets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [categoriesMounted, setCategoriesMounted] = useState(false);
@@ -8236,13 +8181,13 @@ function AppContent() {
   };
 
   useEffect(() => {
-    // Hand the native splash off to Home (or Startup if no catalog is usable)
-    // after React's first commit.
-    const frame = requestAnimationFrame(() => {
-      void SplashScreen.hideAsync().catch(() => undefined);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
+    // The entry component owns the single startup artwork. Release it only
+    // after Home has committed; the artwork stays mounted during hydration.
+    if (!startupVisible && onStartupReady) {
+      const frame = requestAnimationFrame(onStartupReady);
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [startupVisible, onStartupReady]);
 
   useEffect(() => {
     const hasBundledCatalog = contentRef.current.items.length > 0;
@@ -9530,15 +9475,15 @@ function AppContent() {
           onClose={() => setOperatorWebRequest(null)}
         />
       ) : null}
-      {startupVisible ? <StartupScreen /> : null}
+      {startupVisible && !onStartupReady ? <StartupScreen /> : null}
     </View>
   );
 }
 
-export default function App() {
+export default function App({ onStartupReady }: { onStartupReady?: () => void }) {
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-      <AppContent />
+      <AppContent onStartupReady={onStartupReady} />
     </SafeAreaProvider>
   );
 }
@@ -9608,14 +9553,6 @@ const styles = StyleSheet.create({
   startupLogoMark: { width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(212,175,95,0.10)', borderWidth: 1, borderColor: 'rgba(212,175,95,0.32)' },
   startupBrand: { ...rtlText, color: COLORS.text, fontSize: 27, lineHeight: 36, fontWeight: '900', marginTop: 15 },
   startupSpinner: { marginTop: 18 },
-  startupOverlay: { ...absoluteFillObject, zIndex: 5000, elevation: 5000, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: '#05070A' },
-  startupArtworkBrand: { position: 'absolute', top: '24%', left: 24, right: 24, alignItems: 'center' },
-  startupArtworkLogo: { width: 88, height: 88, borderRadius: 28, borderWidth: 1, borderColor: 'rgba(216,180,90,0.52)', shadowColor: '#D8B45A', shadowOpacity: 0.24, shadowRadius: 18, elevation: 8 },
-  startupArtworkTitle: { ...rtlText, color: '#F7F2E8', fontSize: 34, lineHeight: 46, fontWeight: '900', textAlign: 'center', marginTop: 14, textShadowColor: 'rgba(0,0,0,0.88)', textShadowOffset: { width: 0, height: 2 }, textShadowRadius: 12 },
-  startupArtworkTagline: { ...rtlText, color: '#D8B45A', fontSize: 12, lineHeight: 22, fontWeight: '800', textAlign: 'center', marginTop: 2, textShadowColor: 'rgba(0,0,0,0.9)', textShadowRadius: 8 },
-  startupArtworkLoading: { position: 'absolute', bottom: '8%', left: 30, right: 30, alignItems: 'center' },
-  startupArtworkLoadingLine: { width: 56, height: 2, borderRadius: 2, backgroundColor: 'rgba(216,180,90,0.74)', marginBottom: 9 },
-  startupArtworkLoadingText: { ...rtlText, color: 'rgba(244,239,229,0.72)', fontSize: 10, lineHeight: 18, fontWeight: '700', textAlign: 'center' },
   startupProjectorBeam: { position: 'absolute', width: 420, height: 170, borderRadius: 210, opacity: 0.12, backgroundColor: '#E8C875', transform: [{ rotate: '-18deg' }, { translateX: 90 }] },
   startupTagline: { color: COLORS.gold, fontSize: 12, fontWeight: '800', letterSpacing: 1, marginTop: 5 },
   startupFilmStrip: { height: 34, marginTop: 28, paddingHorizontal: 7, flexDirection: 'row', alignItems: 'center', gap: 5, borderTopWidth: 3, borderBottomWidth: 3, borderColor: 'rgba(212,175,95,0.62)' },

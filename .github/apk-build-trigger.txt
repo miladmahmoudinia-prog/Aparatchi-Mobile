@@ -1,1 +1,1 @@
-0.16.56 branded startup, fresh catalog, root IMDb route, 20-card home shelves
+0.16.57 early cinematic startup without standalone logo

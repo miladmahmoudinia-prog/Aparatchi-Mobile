@@ -3,7 +3,7 @@
     "name": "آپاراتچی",
     "slug": "aparatchi-mobile",
     "scheme": "aparatchi",
-    "version": "0.16.56",
+    "version": "0.16.57",
     "orientation": "default",
     "icon": "./assets/aparatchi-app-icon-white.png",
     "userInterfaceStyle": "dark",
@@ -21,7 +21,7 @@
       "package": "com.aparatchi.mobile",
       "icon": "./assets/aparatchi-app-icon-white.png",
       "predictiveBackGestureEnabled": false,
-      "versionCode": 87,
+      "versionCode": 88,
       "permissions": [
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.RECEIVE_BOOT_COMPLETED"
@@ -48,19 +48,19 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#07090c",
-          "image": "./assets/aparatchi-logo-transparent.png",
+          "image": "./assets/native-launch-blank.png",
           "imageWidth": 160,
           "resizeMode": "contain",
           "android": {
-            "image": "./assets/aparatchi-logo-transparent.png",
+            "image": "./assets/native-launch-blank.png",
             "dark": {
-              "image": "./assets/aparatchi-logo-transparent.png",
+              "image": "./assets/native-launch-blank.png",
               "backgroundColor": "#07090c"
             }
           },
           "dark": {
             "backgroundColor": "#07090c",
-            "image": "./assets/aparatchi-logo-transparent.png"
+            "image": "./assets/native-launch-blank.png"
           }
         }
       ],

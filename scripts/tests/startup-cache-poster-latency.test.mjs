@@ -180,9 +180,20 @@ test('the reported operator movie skips provider default artwork before its real
   assert.deepEqual([...candidates(CONTENT_REPOSITORY_BASES[0]+mirrored)], [CONTENT_REPOSITORY_BASES[1]+mirrored, CONTENT_REPOSITORY_BASES[2]+mirrored, CONTENT_REPOSITORY_BASES[0]+mirrored]);
 });
 
-test('native splash remains until the React startup artwork is committed', () => {
-  assert.ok(app.includes('SplashScreen.preventAutoHideAsync()'));
-  assert.ok(app.includes('SplashScreen.hideAsync()'));
-  assert.ok(app.indexOf('SplashScreen.preventAutoHideAsync()') < app.indexOf('function AppContent()'));
+test('cinematic startup paints before importing the main app and catalog', () => {
+  const entry=fs.readFileSync('index.ts','utf8');
+  const artwork=fs.readFileSync('src/StartupScreen.tsx','utf8');
+  const config=JSON.parse(fs.readFileSync('app.json','utf8'));
+  const splash=config.expo.plugins.find(p=>Array.isArray(p)&&p[0]==='expo-splash-screen')[1];
+  assert.ok(entry.includes('SplashScreen.preventAutoHideAsync()'));
+  assert.ok(entry.includes('SplashScreen.hideAsync()'));
+  assert.ok(entry.includes('requestAnimationFrame(() => requestAnimationFrame(startApp))'));
+  assert.ok(entry.includes("const Main = require('./App').default"));
+  assert.ok(!entry.includes("import App from './App'"));
+  assert.ok(artwork.includes('onLoad={onArtworkReady}'));
+  assert.ok(artwork.includes('splash-cinema-v2.png'));
+  assert.equal(splash.android.image,'./assets/native-launch-blank.png');
+  assert.equal(splash.android.dark.image,'./assets/native-launch-blank.png');
+  assert.ok(app.includes('startupVisible && !onStartupReady'));
+  assert.ok(app.includes('requestAnimationFrame(onStartupReady)'));
 });
-
