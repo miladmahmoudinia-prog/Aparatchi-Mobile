@@ -27,6 +27,8 @@ function harness(overrides = {}) {
     contentLoadInFlightRef: { current: false },
     lastContentLoadRef: { current: 0 },
     contentRef: { current: snapshot('bundled') },
+    rawContentRef: { current: snapshot('bundled') },
+    waitForCatalogIdle: async () => {},
     contentRevisionRef: { current: 'bundled' },
     startupDismissedRef: { current: false },
     startupFallbackContentRef: { current: null },
@@ -196,4 +198,18 @@ test('cinematic startup paints before importing the main app and catalog', () =>
   assert.equal(splash.android.dark.image,'./assets/native-launch-blank.png');
   assert.ok(app.includes('startupVisible && !onStartupReady'));
   assert.ok(app.includes('requestAnimationFrame(onStartupReady)'));
+});
+
+test('invisible summaries remain in canonical delta base but not in the visible UI', async () => {
+  const canonical = { ...snapshot('fresh'), items: [{id:'visible'}, {id:'hidden'}] };
+  let received;
+  const h = harness({
+    loadCachedLiveContent: async () => canonical,
+    visibleLoadedContent: value => ({...value,items:value.items.filter(item=>item.id!=='hidden')}),
+    loadLiveContent: async base => { received=base; return {...canonical,source:'remote'}; },
+  });
+  await h.reload();
+  assert.equal(received.items.length,2);
+  assert.equal(h.context.rawContentRef.current.items.length,2);
+  assert.equal(h.context.contentRef.current.items.length,1);
 });

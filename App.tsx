@@ -5,7 +5,7 @@ import reviewedCollectionNames from './src/reviewedCollectionNames.json';
 import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
 import { uniqueCollectionFilms } from './src/collectionMembers';
 import { catalogShelfIdentity, isRegionalClassificationPending, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
-import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle } from './src/catalogInteraction';
+import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle, waitForCatalogIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 import * as Network from 'expo-network';
@@ -81,7 +81,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-const APP_DISPLAY_VERSION = '0.16.58';
+const APP_DISPLAY_VERSION = '0.16.59';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -1260,6 +1260,8 @@ const visibleLoadedContent = (loaded: LoadedContent): LoadedContent => {
 // array reference was enough to make every home row, star card and image list
 // render again even when nothing had changed.
 const loadedContentRevision = (loaded: LoadedContent) => [
+  // Bundled and published catalogs have different visibility rules.
+  loaded.source === 'local' ? 'bundled' : 'published',
   String(loaded.clientRevision || ''),
   String(loaded.version || ''),
   String(loaded.updatedAt || ''),
@@ -2216,7 +2218,10 @@ function HeroSlider({
         showsHorizontalScrollIndicator={false}
         keyExtractor={(item, index) => `${index}:${item.type}:${item.id}`}
         getItemLayout={(_, index) => ({ length: sliderWidth, offset: sliderWidth * index, index })}
+        onScroll={markCatalogInteraction}
+        scrollEventThrottle={96}
         onScrollBeginDrag={() => {
+          markCatalogInteraction();
           draggingRef.current = true;
           pauseUntilRef.current = Date.now() + 7000;
         }}
@@ -3148,6 +3153,8 @@ function HomeStarsSectionBase({
         keyExtractor={(person) => person.tmdbId ? `tmdb:${person.tmdbId}` : person.id}
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.starsPeopleList}
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={96}
         inverted
         initialNumToRender={6}
         maxToRenderPerBatch={4}
@@ -3181,6 +3188,8 @@ function HomeStarsSectionBase({
           keyExtractor={(item) => item.id}
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.starWorksList}
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={96}
           inverted
           initialNumToRender={4}
           maxToRenderPerBatch={3}
@@ -4025,6 +4034,8 @@ const CategoriesScreen = memo(function CategoriesScreen({
     return (
       <FlatList
         key="category-search-results"
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={96}
         data={searchResults}
         numColumns={2}
         keyExtractor={(item) => item.id}
@@ -4062,6 +4073,8 @@ const CategoriesScreen = memo(function CategoriesScreen({
   return (
     <FlatList
       key={`category-grid-${columnCount}`}
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={96}
       data={CATEGORY_CARDS}
       numColumns={columnCount}
       keyExtractor={(card) => card.filter}
@@ -4345,6 +4358,8 @@ function SimpleSearchScreen({
         <FlatList
           key={columnCount}
           data={results}
+          onScroll={markCatalogInteraction}
+          scrollEventThrottle={96}
           numColumns={columnCount}
           keyExtractor={(item) => `${item.type}:${item.id}`}
           contentContainerStyle={styles.simpleSearchResults}
@@ -7925,7 +7940,10 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
     visibleLoadedContent(getBundledContent()),
   );
   const contentRef = useRef(content);
-  const contentRevisionRef = useRef(loadedContentRevision(content));
+  // The delta is defined against the complete published payload, not the
+  // UI subset. Never feed locally hidden titles back into the delta merger.
+  const rawContentRef = useRef<LoadedContent>(getBundledContent());
+  const contentRevisionRef = useRef(loadedContentRevision(rawContentRef.current));
   const [contentReady, setContentReady] = useState(() => content.items.length > 0);
   const [contentResolved, setContentResolved] = useState(() => content.items.length > 0);
   const [contentLoading, setContentLoading] = useState(false);
@@ -8052,7 +8070,10 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
     const beforeRevision = contentRevisionRef.current;
     let remoteAccepted = false;
     const onlinePromise = internetIsReachable();
-    const refreshRestoredCatalog = prepareLiveContent(onlinePromise);
+    const waitForForegroundCatalogIdle = () => startupDismissedRef.current && contentRef.current.items.length > 0
+      ? waitForCatalogIdle()
+      : Promise.resolve();
+    const refreshRestoredCatalog = prepareLiveContent(onlinePromise, waitForForegroundCatalogIdle);
     const initialLoad = lastContentLoadRef.current === 0;
     const showRefreshIndicator = force && !initialLoad && !options.silent;
     const hadVisibleCatalog = contentRef.current.items.length > 0;
@@ -8076,6 +8097,7 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
 
       const visibleContent = visibleLoadedContent(nextContent);
       if (!visibleContent.items.length) return false;
+      rawContentRef.current = nextContent;
       contentRevisionRef.current = incomingRevision;
       contentRef.current = visibleContent;
       // The first usable catalog must be committed before the startup cover is
@@ -8102,7 +8124,7 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
       const restoreSaved = initialLoad || options.restoreSaved === true;
       const snapshot = restoreSaved ? await readStartupSnapshot(contentRef.current.updatedAt) : null;
       const cachedBootstrap = initialLoad && !snapshot ? await loadCachedBootstrapContent() : null;
-      const cachedBase = cachedBootstrap || contentRef.current;
+      const cachedBase = cachedBootstrap || (initialLoad ? rawContentRef.current : contentRef.current);
       const cachedLive = initialLoad && !snapshot ? await loadCachedLiveContent(cachedBase) : null;
 
       const cachedContent = snapshot || cachedLive || cachedBootstrap;
@@ -8118,12 +8140,13 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
       if (online) {
         let liveContent: LoadedContent | null = null;
         try {
-          liveContent = await refreshRestoredCatalog(contentRef.current);
+          liveContent = await refreshRestoredCatalog(rawContentRef.current);
         } catch {
           liveContent = null;
         }
 
         if (liveContent?.items.length) {
+          await waitForForegroundCatalogIdle();
           startupFallbackContentRef.current = liveContent;
           if (applyContent(liveContent)) {
             remoteAccepted = liveContent.source === 'remote';
@@ -8133,9 +8156,9 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
         }
 
         // The shared loader already tried full recovery if the verified live delta failed.
-        firstContent = contentRef.current;
+        firstContent = rawContentRef.current;
       } else {
-        firstContent = contentRef.current;
+        firstContent = rawContentRef.current;
       }
 
       const firstApplied = applyContent(firstContent);
@@ -8202,7 +8225,8 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
       if (!contentRef.current.items.length && fallback?.items.length) {
         const visibleFallback = visibleLoadedContent(fallback);
         if (visibleFallback.items.length) {
-          contentRevisionRef.current = `startup-bootstrap:${loadedContentRevision(visibleFallback)}`;
+          rawContentRef.current = fallback;
+          contentRevisionRef.current = loadedContentRevision(fallback);
           contentRef.current = visibleFallback;
           setContent(visibleFallback);
           setContentReady(true);
@@ -9253,14 +9277,14 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
   // blocker after the native splash.
 
   return (
-    <View style={styles.app} onTouchStart={markCatalogInteraction} onTouchMove={markCatalogInteraction}>
+    <View style={styles.app} onTouchStart={markCatalogInteraction} onTouchEnd={markCatalogInteraction}>
       <StatusBar style="light" />
       <SafeAreaView
         style={styles.safeArea}
         edges={['top', 'right', 'left']}
       >
         <View style={styles.tabScene}>
-        <View style={styles.tabScene}
+        <View style={[styles.tabScene, (selectedItem || imdbRoute) && styles.categorySceneHidden]}
           pointerEvents={selectedItem || imdbRoute ? 'none' : 'auto'}
           importantForAccessibility={selectedItem || imdbRoute ? 'no-hide-descendants' : 'auto'}
           accessibilityElementsHidden={Boolean(selectedItem || imdbRoute)}>

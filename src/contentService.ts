@@ -1868,7 +1868,7 @@ export async function loadCachedLiveContent(base: LoadedContent): Promise<Loaded
  * snapshot remains visible. Manifest and bootstrap start together; the result
  * is accepted only when their revisions match.
  */
-export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManifest?: RemoteCatalogManifest): Promise<LoadedContent | null> {
+export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManifest?: RemoteCatalogManifest, waitUntilIdle: () => Promise<void> = async () => {}): Promise<LoadedContent | null> {
   const remoteUrl = REMOTE_CONTENT_BOOTSTRAP_URL.trim();
   if (!remoteUrl) return null;
   await readCacheMetadata();
@@ -1928,6 +1928,7 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
           if (!response.ok) return;
 
           const rawBootstrapText = await response.text();
+          await waitUntilIdle();
           if (settled) return;
           const rawBootstrap = JSON.parse(rawBootstrapText);
           const bootstrapRecord = rawBootstrap && typeof rawBootstrap === 'object'
@@ -1941,6 +1942,7 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
           if (!manifest?.clientRevision || payloadClientRevision !== manifest.clientRevision) return;
 
           const parsed = await parsePayloadCooperatively(rawBootstrap);
+          await waitUntilIdle();
           if (settled) return;
           if (!parsed?.items.length) return;
           // Never persist a recovery snapshot older than the catalog on screen.
@@ -2196,7 +2198,7 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
  * already visible. Transport stays proportional to changed titles instead of
  * re-downloading/parsing the complete navigation file after every hourly sync.
  */
-export function prepareLiveContent(online: Promise<boolean>) {
+export function prepareLiveContent(online: Promise<boolean>, waitUntilIdle: () => Promise<void> = async () => {}) {
   // Probe the revision during disk restoration, but merge only against the restored base.
   const manifest = online.then(connected => connected ? fetchRemoteManifest(true) : null).catch(() => null);
   return async (base: LoadedContent) => {
@@ -2204,11 +2206,11 @@ export function prepareLiveContent(online: Promise<boolean>) {
     if (!verified?.clientRevision) return null;
     // Compare, merge and (if needed) recover against one publication. Never
     // download a large snapshot or mark it current on an unverified mirror hint.
-    return (await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified);
+    return (await loadLiveContent(base, manifest, waitUntilIdle)) || loadBootstrapContent(base.updatedAt, verified, waitUntilIdle);
   };
 }
 
-export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<RemoteCatalogManifest | null>): Promise<LoadedContent | null> {
+export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<RemoteCatalogManifest | null>, waitUntilIdle: () => Promise<void> = async () => {}): Promise<LoadedContent | null> {
   const remoteUrl = REMOTE_CONTENT_LIVE_URL.trim();
   if (!remoteUrl || !base.items.length) return null;
 
@@ -2252,12 +2254,14 @@ export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<
           );
           if (!response.ok) return;
           const rawText = await response.text();
+          await waitUntilIdle();
           // A mirror may finish despite abort(). Never parse/normalize its
           // multi-megabyte duplicate after another mirror has already won.
           if (settled) return;
           const live = JSON.parse(rawText) as Record<string, unknown>;
           if (asString(live.clientRevision) !== manifest.clientRevision) return;
           const merged = await mergeLiveCatalogDeltaCooperatively(base, live);
+          await waitUntilIdle();
           if (!merged) return;
           if (manifest.clientItemCount && merged.items.length !== manifest.clientItemCount) return;
           if (manifest.catalogUpdatedAt && merged.updatedAt !== manifest.catalogUpdatedAt) return;

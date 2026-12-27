@@ -39,7 +39,7 @@ test('complete bundled catalog remains available while disk recovery runs', () =
 test('large index cannot steal the startup path', () => {
   const reload = app.slice(app.indexOf('const reloadContent = async'), app.indexOf('useEffect(() => {', app.indexOf('const reloadContent = async')));
   assert.doesNotMatch(reload, /\bloadContent\s*\(/);
-  assert.ok(reload.includes('await refreshRestoredCatalog(contentRef.current)'));
+  assert.ok(reload.includes('await refreshRestoredCatalog(rawContentRef.current)'));
   assert.ok(service.includes('const metadataMatches = Boolean('));
 });
 

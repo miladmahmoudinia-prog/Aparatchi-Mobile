@@ -18,3 +18,11 @@ export const commitCatalogWhenIdle = (commit: () => void) => {
   };
   flush();
 };
+
+// Network I/O can continue while the user scrolls. CPU-heavy parsing and
+// publication wait for a quiet frame instead of blocking native input.
+export const waitForCatalogIdle = async (): Promise<void> => {
+  while (isCatalogInteractionActive()) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 120));
+  }
+};

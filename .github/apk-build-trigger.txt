@@ -1,1 +1,1 @@
-0.16.58 one persistent footer for home, IMDb and details
+0.16.59 canonical catalog delta and scroll-idle scheduling

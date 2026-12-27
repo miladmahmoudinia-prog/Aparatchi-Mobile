@@ -10,7 +10,7 @@ test('cold start restores cached growth and prefers verified live growth before 
   const reload = app.slice(reloadStart, effectStart);
   const cachedStart = reload.indexOf('if (cachedContent?.items.length) {');
   const onlineStart = reload.indexOf('if (online) {', cachedStart);
-  const liveStart = reload.indexOf('liveContent = await refreshRestoredCatalog(contentRef.current)', onlineStart);
+  const liveStart = reload.indexOf('liveContent = await refreshRestoredCatalog(rawContentRef.current)', onlineStart);
   const liveApplied = reload.indexOf('if (applyContent(liveContent)) {', liveStart);
   const liveDismissed = reload.indexOf('dismissStartup();', liveApplied);
 
@@ -24,7 +24,7 @@ test('offline cold start still falls back to the complete bundled catalog', () =
   const reloadStart = app.indexOf('const reloadContent = async');
   const effectStart = app.indexOf('useEffect(() => {', reloadStart);
   const reload = app.slice(reloadStart, effectStart);
-  assert.ok(reload.includes('firstContent = contentRef.current;'));
+  assert.ok(reload.includes('firstContent = rawContentRef.current;'));
   assert.ok(reload.includes('const firstApplied = applyContent(firstContent);'));
   assert.ok(reload.includes('if (firstApplied) {\n        dismissStartup();'));
 });

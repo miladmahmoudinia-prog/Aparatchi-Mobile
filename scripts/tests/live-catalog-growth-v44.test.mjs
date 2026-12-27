@@ -19,8 +19,8 @@ test('live refresh is applied before the multi-megabyte compatibility fallback',
   const start = app.indexOf('const reloadContent = async');
   const end = app.indexOf('useEffect(() => {', start);
   const reload = app.slice(start, end);
-  assert.ok(reload.includes('await refreshRestoredCatalog(contentRef.current)'));
-  assert.ok(service.includes('(await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified)'));
+  assert.ok(reload.includes('await refreshRestoredCatalog(rawContentRef.current)'));
+  assert.ok(service.includes('(await loadLiveContent(base, manifest, waitUntilIdle)) || loadBootstrapContent(base.updatedAt, verified, waitUntilIdle)'));
   assert.ok(reload.includes('await loadCachedLiveContent(cachedBase)'));
 });
 
