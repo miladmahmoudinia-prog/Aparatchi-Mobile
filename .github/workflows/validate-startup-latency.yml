@@ -12,6 +12,8 @@ on:
       - 'scripts/refresh-bundled-bootstrap.mjs'
       - 'scripts/tests/instant-startup-cache-v41.test.mjs'
       - 'scripts/tests/complete-startup-catalog-v42.test.mjs'
+      - 'scripts/tests/device-startup-detail-stability-v32.test.mjs'
+      - 'scripts/tests/scroll-idle-v59.test.mjs'
       - 'scripts/tests/startup-cache-poster-latency.test.mjs'
       - 'scripts/tests/cooperative-catalog.test.mjs'
       - 'scripts/tests/detail-preview-scroll.test.mjs'

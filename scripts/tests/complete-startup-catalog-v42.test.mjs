@@ -35,9 +35,9 @@ test('startup, resume and manual refresh use live delta before complete-bootstra
   const end = app.indexOf('useEffect(() => {', start);
   const reload = app.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.ok(reload.includes('await refreshRestoredCatalog(contentRef.current)'));
+  assert.ok(reload.includes('await refreshRestoredCatalog(rawContentRef.current)'));
   const shared = service.slice(service.indexOf('export function prepareLiveContent'), service.indexOf('export async function loadLiveContent'));
-  assert.ok(shared.includes('(await loadLiveContent(base, manifest)) || loadBootstrapContent(base.updatedAt, verified)'));
+  assert.ok(shared.includes('(await loadLiveContent(base, manifest, waitUntilIdle)) || loadBootstrapContent(base.updatedAt, verified, waitUntilIdle)'));
   assert.doesNotMatch(reload, /\bloadContent\s*\(/);
 });
 
