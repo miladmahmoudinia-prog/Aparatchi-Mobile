@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -6,7 +7,7 @@ import vm from 'node:vm';
 const app = fs.readFileSync('App.tsx', 'utf8');
 const service = fs.readFileSync('src/contentService.ts', 'utf8');
 const workflow = fs.readFileSync('.github/workflows/android-apk.yml', 'utf8');
-const bootstrap = JSON.parse(fs.readFileSync('src/catalogBootstrap.json', 'utf8'));
+const bootstrap = readBundle();
 
 test('APK carries the complete current startup navigation snapshot', () => {
   assert.ok(bootstrap.items.length > 1000);
@@ -23,7 +24,7 @@ for (const count of [0, 1, 6755]) test(`startup first render with ${count} usabl
 });
 
 test('complete bundled catalog remains available while disk recovery runs', () => {
-  assert.ok(service.includes("import bundledBootstrapJson from './catalogBootstrap.json';"));
+  assert.ok(service.includes("import bundledBootstrapJson from './bundledTransport';"));
   assert.ok(service.includes('export async function loadCachedLiveContent(base: LoadedContent)'));
   assert.ok(app.includes('const cachedLive = initialLoad && !snapshot ? await loadCachedLiveContent(cachedBase) : null;'));
   const start = app.indexOf('if (hasBundledCatalog) {');

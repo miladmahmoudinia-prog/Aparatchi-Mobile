@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -11,7 +12,7 @@ const compile = source => ts.transpileModule(source, {compilerOptions:{module:ts
 test('bundled descriptions and people load synchronously from one bucket without marking media complete', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'aparatchi-previews-'));
   try {
-    const bundle = JSON.parse(fs.readFileSync('src/catalogBootstrap.json','utf8'));
+    const bundle = readBundle();
     await buildDetailPreviews(bundle, root);
     let reads = 0;
     const previewExports = {};
@@ -25,8 +26,9 @@ test('bundled descriptions and people load synchronously from one bucket without
       exports, URL, console, setTimeout, clearTimeout,
       require:name => {
         if(name==='./detailPreviews.generated') return previewExports;
-        if(name==='./catalogBootstrap.json') return bundle;
+        if(name==='./bundledTransport') return bundle;
         if(name==='./config') return config;
+        if(name==='./startupParts') return {assembleStartup:assert.fail};
         if(name==='./startupSnapshot') return {saveStartupSnapshot:async()=>{}};
         if(name==='./data') return {CATALOG:[],VERIFIED_IRANIAN_SCHEDULE:[]};
         if(name==='expo-file-system/legacy') return {};

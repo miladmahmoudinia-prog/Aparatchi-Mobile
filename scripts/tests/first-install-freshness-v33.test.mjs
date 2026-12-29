@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import test from 'node:test';
@@ -23,7 +24,7 @@ test('bootstrap mirrors race instead of stacking timeout costs', async () => {
 
 test('first install keeps a real bundled fallback without flashing stale Home', async () => {
   const app = await fs.readFile('App.tsx', 'utf8');
-  const bundled = JSON.parse(await fs.readFile('src/catalogBootstrap.json', 'utf8'));
+  const bundled = readBundle();
   const start = app.indexOf('if (hasBundledCatalog) {');
   const end = app.indexOf('} else {', start);
   const block = app.slice(start, end);

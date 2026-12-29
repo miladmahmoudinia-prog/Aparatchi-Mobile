@@ -1,7 +1,8 @@
+import { assembleStartup, type StartupParts } from './startupParts';
 import * as FileSystem from 'expo-file-system/legacy';
 import { saveStartupSnapshot } from './startupSnapshot';
 import { CATALOG, VERIFIED_IRANIAN_SCHEDULE } from './data';
-import bundledBootstrapJson from './catalogBootstrap.json';
+import bundledBootstrapJson from './bundledTransport';
 import {
   CONTENT_REPOSITORY_BASES,
   CONTENT_REPOSITORY_CDN_SHA_BASE_TEMPLATE,
@@ -82,6 +83,7 @@ type RemoteCatalogManifest = {
   clientItemCount?: number;
   bootstrapRevision?: string;
   bootstrapSizeBytes?: number;
+  bootstrapParts?: StartupParts;
   bootstrapItemCount?: number;
   clientIndex?: string;
   detailBase?: string;
@@ -1878,7 +1880,27 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
   const manifestPromise = verifiedManifest ? Promise.resolve(verifiedManifest) : fetchRemoteManifest(true).catch(() => null);
   const currentBootstrap = memoryBootstrapContent || normalizedLocalPayload();
 
-  const candidates = remoteRepositoryUrlCandidates(remoteUrl, verifiedManifest?.commitSha);
+  const transport = (await manifestPromise)?.bootstrapParts;
+  const mirrors = remoteRepositoryUrlCandidates(remoteUrl, verifiedManifest?.commitSha);
+  // A single coordinated request pool for segmented archives. Retry a failed
+  // segment independently instead of downloading the whole archive per mirror.
+  if (transport) mirrors.sort((a,b) => Number(b.includes('raw.githubusercontent.com/')) - Number(a.includes('raw.githubusercontent.com/')));
+  const candidates = transport ? mirrors.slice(0, 1) : mirrors;
+  const readPart = async (path: string, parent: AbortSignal) => {
+    for (const base of mirrors) {
+      if (parent.aborted) break;
+      const abort = new AbortController();
+      const stop = () => abort.abort();
+      parent.addEventListener('abort', stop);
+      const timer = setTimeout(stop, 18000);
+      try {
+        const response = await fetch(new URL(path, base).toString(), { signal: abort.signal });
+        if (response.ok) return await response.text();
+      } catch { /* try the next mirror for this part */ }
+      finally { clearTimeout(timer); parent.removeEventListener('abort', stop); }
+    }
+    throw Error('Missing startup segment');
+  };
   if (!candidates.length) return null;
   const revisionToken = String(Date.now());
   const controllers = candidates.map(() => new AbortController());
@@ -1918,7 +1940,9 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
 
       void (async () => {
         try {
-          const response = await fetch(
+          const response = transport
+            ? { ok: true, text: () => assembleStartup(transport, path => readPart(path, controller.signal), waitUntilIdle) }
+            : await fetch(
             candidate + separator + '_aparatchi_bootstrap=' + encodeURIComponent(revisionToken) + '&t=' + Date.now(),
             {
               headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
@@ -1967,7 +1991,7 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          try { await saveStartupSnapshot(parsed); } catch { resolve(null); return; }
+          try { await saveStartupSnapshot(parsed); } catch { /* keep a verified update visible even on a full disk */ }
           await writeCachedBootstrapPayload(rawBootstrapText, parsed);
           if (manifest?.bootstrapRevision) {
             cacheMetadata = {
@@ -1982,6 +2006,7 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
         } catch {
           // Another public mirror may still return the current revision.
         } finally {
+          if (transport) controller.abort();
           clearTimeout(timeout);
           pending -= 1;
           if (!pending && !settled) resolve(null);
@@ -2096,6 +2121,7 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
         ...(asString(record.bootstrapRevision ?? record.bootstrap_revision)
           ? { bootstrapRevision: asString(record.bootstrapRevision ?? record.bootstrap_revision) }
           : {}),
+        ...(record.bootstrapParts ? { bootstrapParts: record.bootstrapParts as StartupParts } : {}),
         ...(asNumber(record.bootstrapSizeBytes ?? record.bootstrap_size_bytes, 0) > 0
           ? { bootstrapSizeBytes: asNumber(record.bootstrapSizeBytes ?? record.bootstrap_size_bytes, 0) }
           : {}),
@@ -2121,19 +2147,22 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
     return new Promise<RemoteCatalogManifest | null>((resolve) => {
       let pending = candidates.length;
       let settled = false;
+      let best: RemoteCatalogManifest | null = null;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        resolve(best);
+      };
+      const time = (m: RemoteCatalogManifest) => Date.parse(m.catalogUpdatedAt || '') || 0;
       candidates.forEach((candidate) => {
         void fetchManifestCandidate(candidate).then((value) => {
           if (settled) return;
-          if (value) {
-            settled = true;
-            resolve(value);
-            return;
-          }
-          pending -= 1;
-          if (!pending) {
-            settled = true;
-            resolve(null);
-          }
+          if (value && (!best || time(value) > time(best) ||
+              (time(value) === time(best) && /raw\.githubusercontent\.com/i.test(candidate)))) best = value;
+          if (--pending === 0) finish();
+          else if (best && !timer) timer = setTimeout(finish, 450);
         });
       });
     });

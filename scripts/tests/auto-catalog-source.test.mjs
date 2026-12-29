@@ -70,3 +70,16 @@ test('reconnect wakes sync once, with no duplicate from an old startup sample or
  listener({isConnected:true});listener({isConnected:true});assert.equal(runs,1);
  stop();listener({isConnected:false});listener({isConnected:true});assert.ok(removed);assert.equal(runs,1);
 });
+
+test('a fast stale Pages manifest cannot mask a newer Raw revision',async()=>{
+ const urls=['https://pages.test/manifest','https://raw.githubusercontent.com/u/r/main/manifest'];
+ const fetchManifest=vm.runInNewContext(extract(service,'const fetchRemoteManifest =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+  REMOTE_CONTENT_MANIFEST_URL:urls[0],remoteRepositoryUrlCandidates:()=>urls,AbortController,setTimeout,clearTimeout,
+  asString:v=>String(v||''),asNumber:v=>Number(v||0),cacheMetadata:{},
+  fetch:async url=>{
+   const newer=url.startsWith(urls[1]);
+   if(newer) await new Promise(resolve=>setTimeout(resolve,20));
+   return {ok:true,json:async()=>({revision:newer?'fresh':'stale',catalogUpdatedAt:newer?'2026-12-29':'2026-12-28'})};
+  }});
+ assert.equal((await fetchManifest(true)).revision,'fresh');
+});

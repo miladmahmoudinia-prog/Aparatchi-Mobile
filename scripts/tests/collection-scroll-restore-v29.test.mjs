@@ -5,10 +5,11 @@ const app = fs.readFileSync('App.tsx', 'utf8');
 test('Back retains the native category, collection folder and catalog views without delayed offset jumps', () => {
   const collection = app.slice(app.indexOf('function CollectionBrowserScreen('), app.indexOf('function SearchScreen('));
   assert.doesNotMatch(collection, /scrollToOffset|contentOffset=|setTimeout\(|requestAnimationFrame\(/);
-  assert.match(collection, /key=\{'collection-folders-' \+ folderColumns\}/);
+  assert.match(collection, /key="collection-folders"/);
   assert.match(collection, /selected && styles.categorySceneHidden/);
-  assert.ok(collection.indexOf("key={'collection-folders-'") < collection.indexOf('{selected ? ('));
-  assert.match(collection, /numColumns=\{memberColumns\}/);
+  assert.ok(collection.indexOf('key="collection-folders"') < collection.indexOf('{selected ? ('));
+  assert.match(collection, /extraData=\{memberColumns\}/);
+  assert.doesNotMatch(collection, /numColumns=|key=\{[^}]*Columns/);
   assert.match(collection, /setSelectedCollectionId\(null\)/);
   assert.match(app, /\{searchMounted \? \(/);
   assert.match(app, /activeTab !== 'search' && styles.categorySceneHidden/);

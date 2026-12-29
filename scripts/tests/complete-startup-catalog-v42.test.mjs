@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
@@ -5,7 +6,7 @@ import test from 'node:test';
 const app = fs.readFileSync('App.tsx', 'utf8');
 const service = fs.readFileSync('src/contentService.ts', 'utf8');
 const refresh = fs.readFileSync('scripts/refresh-bundled-bootstrap.mjs', 'utf8');
-const bootstrap = JSON.parse(fs.readFileSync('src/catalogBootstrap.json', 'utf8'));
+const bootstrap = readBundle();
 
 test('bundled startup navigation is complete, unique and uncapped', () => {
   assert.ok(bootstrap.items.length > 1000, 'bundled catalog unexpectedly tiny');

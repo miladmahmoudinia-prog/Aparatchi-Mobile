@@ -27,7 +27,6 @@ import {
   BackHandler,
   FlatList,
   InteractionManager,
-  LayoutAnimation,
   Linking,
   Modal,
   PanResponder,
@@ -81,7 +80,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-const APP_DISPLAY_VERSION = '0.16.59';
+const APP_DISPLAY_VERSION = '0.16.60';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -1289,9 +1288,18 @@ const catalogMetadataText = (item: CatalogItem) => normalizeComparableText([
   ...(item.categoryLabels || []),
 ].join(' '));
 
+const paddedTerms = new Map<string, string>();
+const paddedTerm = (term: string) => {
+  let text = paddedTerms.get(term);
+  if (!text) {
+    text = ' ' + normalizeComparableText(term) + ' ';
+    paddedTerms.set(term, text);
+  }
+  return text;
+};
 const hasStandaloneTerm = (text: string, terms: string[]) => {
   const padded = ` ${normalizeComparableText(text)} `;
-  return terms.some((term) => padded.includes(` ${normalizeComparableText(term)} `));
+  return terms.some((term) => padded.includes(paddedTerm(term)));
 };
 
 const isReligiousItem = (item: CatalogItem) => {
@@ -1505,6 +1513,7 @@ const sortForCatalogFilter = (items: CatalogItem[], _filter: SearchFilter) => {
 
 const RECENT_FEED_LIMIT = 100;
 const HOME_SHELF_LIMIT = 20;
+const homeShelfPreviews = new WeakMap<CatalogItem[], Map<SearchFilter, CatalogItem[]>>();
 const catalogFilterCache = new WeakMap<CatalogItem[], Map<SearchFilter, CatalogItem[]>>();
 const catalogListScrollOffsets = new Map<string, number>();
 const SERVER_CATEGORY_FILTERS = new Set<SearchFilter>([
@@ -1572,7 +1581,8 @@ const fastCatalogFilterMatch = (item: CatalogItem, filter: SearchFilter) => {
   return matchesCatalogFilter(item, filter);
 };
 
-const catalogItemsForFilter = async (catalog: CatalogItem[], filter: SearchFilter, isCancelled: () => boolean) => {
+const catalogItemsForFilter = async (catalog: CatalogItem[], filter: SearchFilter, isCancelled: () => boolean,
+  onPreview?: (items: CatalogItem[]) => void) => {
   let cache = catalogFilterCache.get(catalog);
   if (!cache) {
     cache = new Map<SearchFilter, CatalogItem[]>();
@@ -1586,10 +1596,15 @@ const catalogItemsForFilter = async (catalog: CatalogItem[], filter: SearchFilte
   // every "مشاهده همه" tap. Only the episode-update feed has its own timestamp.
   const filtered: CatalogItem[] = [];
   let sliceStarted = Date.now();
+  let shown = !onPreview || filter === 'latest' || filter === 'updated';
   for (const item of catalog) {
     if (isCancelled()) return null;
     if (fastCatalogFilterMatch(item, filter)) filtered.push(item);
-    if (Date.now() - sliceStarted >= 6) {
+    if (Date.now() - sliceStarted >= 3) {
+      if (!shown && filtered.length) {
+        shown = true;
+        onPreview?.(filtered.slice(0, 20));
+      }
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       sliceStarted = Date.now();
     }
@@ -2647,7 +2662,7 @@ const PosterCard = memo(function PosterCard({
   onOpen: () => void;
   width?: number;
 }) {
-  const posterBadges = itemPosterBadges(item);
+  const posterBadges = useMemo(() => itemPosterBadges(item), [item]);
   const compactGridCard = width < 100;
   // Prefer compact catalog metadata. Sorting every episode group while a poster
   // is being mounted makes taps feel delayed on large series shelves.
@@ -3695,7 +3710,11 @@ const HomeScreen = memo(function HomeScreen({
   // One linear pass builds every Home preview. Previously each visible section
   // filtered and sorted the complete catalog independently, which multiplied
   // startup work as the archive grew and blocked taps on the JS thread.
-  const rows = useMemo(() => buildHomeCatalogRows(catalog), [catalog]);
+  const rows = useMemo(() => {
+    const built = buildHomeCatalogRows(catalog);
+    homeShelfPreviews.set(catalog, new Map(built.map(row => [row.filter, row.items] as const)));
+    return built;
+  }, [catalog]);
   const newest = rows[0]?.items || [];
   // Only one rail is eager; the rest stay virtualized to protect the first
   // frame and the JS thread on slower phones.
@@ -4011,9 +4030,17 @@ const CategoriesScreen = memo(function CategoriesScreen({
     ).slice(0, 50);
   }, [categoryActorMatches, deferredQuery, usableCatalog]);
 
-  const topGenres = useMemo(() => [...new Set(usableCatalog.flatMap((item) => item.genres || []))].filter(Boolean).slice(0, 14), [usableCatalog]);
-  const topCountries = useMemo(() => [...new Set(usableCatalog.flatMap((item) => item.countryCodes || []))].filter((code) => String(code).toUpperCase() !== 'JP').slice(0, 12), [usableCatalog]);
-  const years = useMemo(() => [...new Set(usableCatalog.map((item) => item.year))].filter((year) => year > 1900).sort((a,b)=>b-a).slice(0, 12), [usableCatalog]);
+  const { topGenres, topCountries, years } = useMemo(() => {
+    const genres = new Set<string>(), countries = new Set<string>(), dates = new Set<number>();
+    for (const item of usableCatalog) {
+      if (genres.size < 14) for (const g of item.genres || []) if (g && genres.size < 14) genres.add(g);
+      if (countries.size < 12) for (const c of item.countryCodes || []) {
+        if (c && c.toUpperCase() !== 'JP' && countries.size < 12) countries.add(c);
+      }
+      if (item.year > 1900) dates.add(item.year);
+    }
+    return { topGenres: [...genres], topCountries: [...countries], years: [...dates].sort((a,b)=>b-a).slice(0,12) };
+  }, [usableCatalog]);
   const gridGap = 10;
   const columnCount = screenWidth >= 760 ? 3 : 2;
   const categoryWidth = Math.floor((screenWidth - 32 - gridGap * (columnCount - 1)) / columnCount);
@@ -4130,6 +4157,14 @@ const CategoriesScreen = memo(function CategoriesScreen({
   );
 });
 
+// Four stable children make either two rows of two or one row of four.
+// Density changes never replace the native list, header or poster instances.
+const catalogGridBlocks = <T,>(items: T[]) => {
+  const blocks: T[][] = [];
+  for (let i = 0; i < items.length; i += 4) blocks.push(items.slice(i, i + 4));
+  return blocks;
+};
+
 function CatalogListScreen({
   catalog,
   onOpen,
@@ -4143,21 +4178,16 @@ function CatalogListScreen({
   const deferredQuery = useDeferredValue(normalizeComparableText(query));
   const { width: screenWidth } = useWindowDimensions();
   const [preferredColumns, setPreferredColumns] = useCatalogGridColumns(`catalog:${initialFilter}`);
-  const listRef = useRef<FlatList<CatalogItem>>(null);
+  const listRef = useRef<FlatList<CatalogItem[]>>(null);
   const scrollKey = initialFilter + ':' + preferredColumns;
 
   const [filteredState, setFilteredState] = useState<{ catalog: CatalogItem[]; filter: SearchFilter; items: CatalogItem[] } | null>(null);
   const cachedItems = catalogFilterCache.get(catalog)?.get(initialFilter);
   const matchingItems = cachedItems || (filteredState?.catalog === catalog && filteredState.filter === initialFilter ? filteredState.items : null);
   const firstFrameItems = useMemo(() => {
-    if (matchingItems) return [];
-    const first: CatalogItem[] = [];
-    for (const item of catalog.slice(0, 850)) {
-      if (fastCatalogFilterMatch(item, initialFilter)) first.push(item);
-      if (first.length >= 16) break;
-    }
-    return first;
-  }, [catalog, initialFilter, matchingItems]);
+    const preview = homeShelfPreviews.get(catalog)?.get(initialFilter) || [];
+    return preview.filter(item => fastCatalogFilterMatch(item, initialFilter));
+  }, [catalog, initialFilter]);
   const baseItems = useMemo(() => matchingItems
     ? (initialFilter === 'latest' || initialFilter === 'updated') ? matchingItems.slice(0, RECENT_FEED_LIMIT) : matchingItems
     : firstFrameItems, [matchingItems, initialFilter, firstFrameItems]);
@@ -4165,12 +4195,15 @@ function CatalogListScreen({
     if (cachedItems) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
-      void catalogItemsForFilter(catalog, initialFilter, () => cancelled).then((items) => {
+      const preview = firstFrameItems.length ? undefined : (items: CatalogItem[]) => {
+        if (!cancelled) setFilteredState({ catalog, filter: initialFilter, items });
+      };
+      void catalogItemsForFilter(catalog, initialFilter, () => cancelled, preview).then((items) => {
         if (!cancelled && items) setFilteredState({ catalog, filter: initialFilter, items });
       });
     }, 0);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [catalog, initialFilter, cachedItems]);
+  }, [catalog, initialFilter, cachedItems, firstFrameItems]);
   const results = useMemo(() => {
     if (!deferredQuery) return baseItems;
     return baseItems.filter((item) => normalizeComparableText([
@@ -4182,13 +4215,14 @@ function CatalogListScreen({
       ...(item.people || []).flatMap((person) => [person.nameFa, person.name || '']),
     ].join(' ')).includes(deferredQuery));
   }, [baseItems, deferredQuery]);
+  const blocks = useMemo(() => catalogGridBlocks(results), [results]);
   const columnCount = preferredColumns;
   const gridGap = 12;
   const cardWidth = Math.floor((screenWidth - 32 - gridGap * (columnCount - 1)) / columnCount);
 
   // A native initial offset avoids delayed scrollToOffset calls that can
   // yank the list backwards after the user has already started scrolling.
-  const initialContentOffset = useMemo(() => ({ x: 0, y: catalogListScrollOffsets.get(scrollKey) || 0 }), [columnCount, scrollKey]);
+  const initialContentOffset = useRef({ x: 0, y: catalogListScrollOffsets.get(scrollKey) || 0 }).current;
 
   const rememberCatalogOffset = useCallback((event: any) => {
     markCatalogInteraction();
@@ -4222,7 +4256,7 @@ function CatalogListScreen({
               key={count}
               onPress={() => {
                 if (count === preferredColumns) return;
-                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                markCatalogInteraction();
                 setPreferredColumns(count);
               }}
               hitSlop={8}
@@ -4241,14 +4275,12 @@ function CatalogListScreen({
     <FlatList
       ref={listRef}
       contentOffset={initialContentOffset}
-      key={`${initialFilter}-${columnCount}`}
       style={styles.screen}
       contentContainerStyle={styles.catalogListContent}
       keyboardShouldPersistTaps="handled"
-      data={results}
-      numColumns={columnCount}
-      keyExtractor={(item) => item.id}
-      columnWrapperStyle={columnCount > 1 ? { gap: gridGap, flexDirection: 'row-reverse' } : undefined}
+      data={blocks}
+      extraData={cardWidth}
+      keyExtractor={(block) => block[0].type + ':' + block[0].id}
       ListHeaderComponent={header}
       ListEmptyComponent={!matchingItems ? (
         <View style={styles.searchEmptyState}><ActivityIndicator color={COLORS.gold} /></View>
@@ -4259,14 +4291,18 @@ function CatalogListScreen({
           <Text style={styles.largeEmptyText}>عبارت جست‌وجو را تغییر دهید.</Text>
         </View>
       )}
-      renderItem={({ item }) => (
-        <View style={{ width: cardWidth, marginBottom: 16 }}>
-          <PosterCard item={item} width={cardWidth} onOpen={() => onOpen(item)} />
+      renderItem={({ item: block }) => (
+        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', columnGap: gridGap }}>
+          {block.map(item => (
+            <View key={item.type + ':' + item.id} style={{ width: cardWidth, marginBottom: 16 }}>
+              <PosterCard item={item} width={cardWidth} onOpen={() => onOpen(item)} />
+            </View>
+          ))}
         </View>
       )}
-      initialNumToRender={4}
-      maxToRenderPerBatch={3}
-      windowSize={4}
+      initialNumToRender={2}
+      maxToRenderPerBatch={2}
+      windowSize={3}
       updateCellsBatchingPeriod={48}
       removeClippedSubviews={false}
       showsVerticalScrollIndicator={false}
@@ -4431,6 +4467,8 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
   const [folderColumns, setFolderColumns] = useCatalogGridColumns('collection:folders');
   const [memberColumns, setMemberColumns] = useCatalogGridColumns('collection:' + (selectedCollectionId || 'members'));
   const selected = groups.find((group) => group.id === selectedCollectionId) || null;
+  const folders = useMemo(() => catalogGridBlocks(groups), [groups]);
+  const members = useMemo(() => catalogGridBlocks(selected?.members || []), [selected]);
   const gap = 12;
   const widthFor = (columns: number) => Math.floor((screenWidth - 32 - gap * (columns - 1)) / columns);
 
@@ -4478,13 +4516,12 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
         accessibilityElementsHidden={Boolean(selected)}
         style={[StyleSheet.absoluteFill, selected && styles.categorySceneHidden]}>
         <FlatList
-          key={'collection-folders-' + folderColumns}
-          data={groups}
-          numColumns={folderColumns}
-          keyExtractor={(group) => group.id}
+          key="collection-folders"
+          data={folders}
+          extraData={folderColumns}
+          keyExtractor={(block) => block[0].id}
           style={styles.screen}
           contentContainerStyle={styles.catalogListContent}
-          columnWrapperStyle={folderColumns > 1 ? { gap, flexDirection: 'row-reverse' } : undefined}
           ListHeaderComponent={(
             <View>
               <View style={styles.simpleHeader}>
@@ -4501,26 +4538,30 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
               <Text style={styles.largeEmptyText}>با اضافه‌شدن فیلم دوم هر مجموعه، پوشه آن خودکار اینجا ظاهر می‌شود.</Text>
             </View>
           )}
-          renderItem={({ item: group }) => (
-            <View style={{ width: widthFor(folderColumns), marginBottom: 16 }}>
-              <Pressable onPress={() => setSelectedCollectionId(group.id)} style={[styles.collectionFolderCard, folderColumns === 4 && styles.collectionFolderCardCompact, { width: widthFor(folderColumns) }]}> 
-                <CatalogArtwork primary={group.cover} fallback={group.members[1]?.poster} style={StyleSheet.absoluteFill} contentFit="cover" imageKind="poster" transition={0} deferSpeculative />
-                <LinearGradient colors={['rgba(5,7,10,0.05)', 'rgba(5,7,10,0.94)']} style={StyleSheet.absoluteFill} />
-                <View style={[styles.collectionFolderIcon, folderColumns === 4 && styles.collectionFolderIconCompact]}><Ionicons name="folder-open-outline" color={COLORS.gold} size={folderColumns === 4 ? 14 : 20} /></View>
-                <View style={styles.collectionFolderText}>
-                  <Text numberOfLines={2} style={[styles.collectionFolderTitle, folderColumns === 4 && styles.collectionFolderTitleCompact]}>{group.titleFa}</Text>
-                  {folderColumns !== 4 ? <Text numberOfLines={2} style={styles.collectionFolderEnglish}>{group.titleEn}</Text> : null}
-                  <Text style={[styles.collectionFolderCount, folderColumns === 4 && styles.collectionFolderCountCompact]}>{toPersianDigits(group.members.length)} فیلم</Text>
+          renderItem={({ item: block }) => (
+            <View style={{ flexDirection:'row-reverse', flexWrap:'wrap', columnGap:gap }}>
+              {block.map(group => (
+                <View key={group.id} style={{ width: widthFor(folderColumns), marginBottom: 16 }}>
+                  <Pressable onPress={() => setSelectedCollectionId(group.id)} style={[styles.collectionFolderCard, folderColumns === 4 && styles.collectionFolderCardCompact, { width: widthFor(folderColumns) }]}>
+                    <CatalogArtwork primary={group.cover} fallback={group.members[1]?.poster} style={StyleSheet.absoluteFill} contentFit="cover" imageKind="poster" transition={0} deferSpeculative />
+                    <LinearGradient colors={['rgba(5,7,10,0.05)', 'rgba(5,7,10,0.94)']} style={StyleSheet.absoluteFill} />
+                    <View style={[styles.collectionFolderIcon, folderColumns === 4 && styles.collectionFolderIconCompact]}><Ionicons name="folder-open-outline" color={COLORS.gold} size={folderColumns === 4 ? 14 : 20} /></View>
+                    <View style={styles.collectionFolderText}>
+                      <Text numberOfLines={2} style={[styles.collectionFolderTitle, folderColumns === 4 && styles.collectionFolderTitleCompact]}>{group.titleFa}</Text>
+                      {folderColumns !== 4 ? <Text numberOfLines={2} style={styles.collectionFolderEnglish}>{group.titleEn}</Text> : null}
+                      <Text style={[styles.collectionFolderCount, folderColumns === 4 && styles.collectionFolderCountCompact]}>{toPersianDigits(group.members.length)} فیلم</Text>
+                    </View>
+                  </Pressable>
                 </View>
-              </Pressable>
+              ))}
             </View>
           )}
           onScrollBeginDrag={markCatalogInteraction}
           onScroll={markCatalogInteraction}
           scrollEventThrottle={64}
-          initialNumToRender={6}
-          maxToRenderPerBatch={4}
-          windowSize={5}
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          windowSize={3}
           removeClippedSubviews={false}
           showsVerticalScrollIndicator={false}
         />
@@ -4528,13 +4569,12 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
       {selected ? (
         <View style={StyleSheet.absoluteFill}>
           <FlatList
-            key={`collection-members-${selected.id}-${memberColumns}`}
-            data={selected.members}
-            numColumns={memberColumns}
-            keyExtractor={(item) => item.id}
+            key={selected.id}
+            data={members}
+            extraData={memberColumns}
+            keyExtractor={(block) => block[0].id}
             style={styles.screen}
             contentContainerStyle={styles.catalogListContent}
-            columnWrapperStyle={memberColumns > 1 ? { gap, flexDirection: 'row-reverse' } : undefined}
             ListHeaderComponent={(
               <View>
                 <View style={styles.simpleHeader}>
@@ -4551,14 +4591,18 @@ function CollectionBrowserScreen({ catalog, onOpen }: { catalog: CatalogItem[]; 
                 {collectionGridControls(selected, memberColumns, setMemberColumns)}
               </View>
             )}
-            renderItem={({ item }) => (
-              <View style={{ width: widthFor(memberColumns), marginBottom: 16 }}>
-                <PosterCard item={item} width={widthFor(memberColumns)} onOpen={() => onOpen(item)} />
+            renderItem={({ item: block }) => (
+              <View style={{ flexDirection:'row-reverse', flexWrap:'wrap', columnGap:gap }}>
+                {block.map(item => (
+                  <View key={item.id} style={{ width: widthFor(memberColumns), marginBottom: 16 }}>
+                    <PosterCard item={item} width={widthFor(memberColumns)} onOpen={() => onOpen(item)} />
+                  </View>
+                ))}
               </View>
             )}
-            initialNumToRender={6}
-            maxToRenderPerBatch={4}
-            windowSize={5}
+            initialNumToRender={2}
+            maxToRenderPerBatch={2}
+            windowSize={3}
             removeClippedSubviews={false}
             showsVerticalScrollIndicator={false}
           />
@@ -7924,7 +7968,6 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
   const [categoriesMounted, setCategoriesMounted] = useState(false);
   const [searchFilter, setSearchFilter] = useState<SearchFilter>('all');
   const [searchMounted, setSearchMounted] = useState(false);
-  const [browseContent, setBrowseContent] = useState<LoadedContent | null>(null);
   const [imdbRoute, setImdbRoute] = useState<CatalogItem['type'] | null>(null);
   const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null);
   const [detailLoadFailed, setDetailLoadFailed] = useState(false);
@@ -8781,7 +8824,6 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
     setSearchReturnItem(state.selectedItem);
     setSearchFilter(filter);
     setSearchMounted(true);
-    setBrowseContent(contentRef.current);
     setSelectedItem(null);
     setSelectedPerson(null);
     navigateToTab('search');
@@ -9335,8 +9377,8 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
           >
             <SearchScreen
               key={searchFilter}
-              catalog={(browseContent?.items.length ? browseContent : content).items}
-              peopleWorks={(browseContent?.items.length ? browseContent : content).peopleWorks}
+              catalog={content.items}
+              peopleWorks={content.peopleWorks}
               onOpen={openRootDetail}
               initialFilter={searchFilter}
             />

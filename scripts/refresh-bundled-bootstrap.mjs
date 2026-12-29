@@ -1,7 +1,8 @@
-import fs from 'node:fs/promises';
+import { writeBundle, readBundle } from './bundle-transport.mjs';
+import { assembleStartup } from '../src/startupParts.ts';
+import { createHash } from 'node:crypto';
 import { buildDetailPreviews } from './build-detail-previews.mjs';
 
-const outputPath = new URL('../src/catalogBootstrap.json', import.meta.url);
 const configuredBase = (process.env.EXPO_PUBLIC_CATALOG_BASE_URL || '').trim();
 const publicBase = /^https:\/\//i.test(configuredBase) ? configuredBase.replace(/\/+$/, '') + '/' : 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/';
 const repositoryBases = [
@@ -86,7 +87,11 @@ for (const base of [...new Set(repositoryBases)]) {
     const manifestRaw = await fetchCurrent(base, 'catalog-manifest.json');
     if (!manifestRaw) continue;
     const manifest = parseManifest(manifestRaw);
-    const freshRaw = await fetchCurrent(base, 'catalog-bootstrap.json');
+    const freshRaw = manifest.bootstrapParts
+      ? await assembleStartup(manifest.bootstrapParts, name => fetchCurrent(base, name))
+      : await fetchCurrent(base, 'catalog-bootstrap.json');
+    if (manifest.bootstrapParts && createHash('sha256').update(freshRaw).digest('hex') !== manifest.bootstrapParts.id)
+      throw Error('Startup archive digest mismatch');
     if (!freshRaw) continue;
     verifiedCatalog = validate(freshRaw, manifest);
     break;
@@ -100,10 +105,10 @@ if (verifiedCatalog) {
   await buildDetailPreviews(value);
   const compact = compactForApkStartup(value);
   const serialized = `${JSON.stringify(compact)}\n`;
-  await fs.writeFile(outputPath, serialized, 'utf8');
+  writeBundle(serialized);
   console.log(JSON.stringify({ bundledItems: compact.items.length, bundledBytes: Buffer.byteLength(serialized), clientRevision: compact.clientRevision }));
 } else {
-  const current = await fs.readFile(outputPath, 'utf8');
+  const current = JSON.stringify(readBundle());
   const value = validate(current, null);
   if (process.env.CI === 'true' || process.env.CI === '1') {
     throw new Error(`Refusing to package stale startup catalog ${value.clientRevision}: fresh Content artifacts were unavailable`);

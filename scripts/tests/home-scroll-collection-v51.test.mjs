@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -65,7 +66,7 @@ test('Home stops speculative detail requests on gestures and pauses offscreen he
 test('audit real bundled collection identities without guessing a new translation',{skip:!fs.existsSync('src/catalogBootstrap.json')},()=>{
  const file='src/catalogBootstrap.json';
  const groups=new Map();
- for(const item of read(file).items||[]) {
+ for(const item of readBundle().items||[]) {
   if(item.type!=='movie'||!item.collectionId) continue;
   const k=canonicalCollectionId(item.collectionId), members=groups.get(k)||[];
   members.push(item); groups.set(k,members);
