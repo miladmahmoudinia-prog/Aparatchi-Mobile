@@ -4,12 +4,24 @@ import { createHash } from 'node:crypto';
 import { buildDetailPreviews } from './build-detail-previews.mjs';
 
 const configuredBase = (process.env.EXPO_PUBLIC_CATALOG_BASE_URL || '').trim();
-const publicBase = /^https:\/\//i.test(configuredBase) ? configuredBase.replace(/\/+$/, '') + '/' : 'https://miladmahmoudinia-prog.github.io/Aparatchi-Content/';
-const repositoryBases = [
-  'https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/',
-  publicBase,
-  'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/',
-];
+const repo = 'miladmahmoudinia-prog/Aparatchi-Content';
+const rawBase = 'https://raw.githubusercontent.com/' + repo + '/';
+const repositoryBases = [];
+// Bind the entire APK snapshot to one Content commit, including during a publish.
+try {
+  const head = await fetch('https://api.github.com/repos/' + repo + '/commits/main', {
+    headers: { Accept: 'application/vnd.github.sha' }, signal: AbortSignal.timeout(8000),
+  });
+  const sha = head.ok ? (await head.text()).trim() : '';
+  if (/^[0-9a-f]{40}$/.test(sha)) {
+    repositoryBases.push(rawBase + sha + '/', 'https://cdn.jsdelivr.net/gh/' + repo + '@' + sha + '/');
+    console.log('Building with Content commit', sha);
+  }
+} catch { /* Recover with the primary endpoint and verify the full digest below. */ }
+if (!repositoryBases.length) {
+  repositoryBases.push(rawBase + 'main/');
+  if (/^https:\/\//i.test(configuredBase)) repositoryBases.push(configuredBase.replace(/\/+$/, '') + '/');
+}
 
 const fetchCurrent = async (base, fileName) => {
     const controller = new AbortController();

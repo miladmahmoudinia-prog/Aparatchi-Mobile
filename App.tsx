@@ -32,6 +32,8 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  RefreshControl,
+  ToastAndroid,
   ScrollView,
   Share,
   StyleSheet,
@@ -80,7 +82,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-const APP_DISPLAY_VERSION = '0.16.60';
+const APP_DISPLAY_VERSION = '0.16.61';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -3678,6 +3680,7 @@ const HomeScreen = memo(function HomeScreen({
   imdbTop100,
   featuredPeople,
   onReloadContent,
+  refreshing,
   onOpen,
   onBrowse,
   onMenu,
@@ -3693,6 +3696,7 @@ const HomeScreen = memo(function HomeScreen({
   imdbTop100?: ImdbTop100;
   featuredPeople: FeaturedPerson[];
   onReloadContent: () => void;
+  refreshing: boolean;
   onOpen: (item: CatalogItem) => void;
   onBrowse: (filter: SearchFilter) => void;
   onMenu: () => void;
@@ -3821,6 +3825,8 @@ const HomeScreen = memo(function HomeScreen({
       <FlatList
         ref={listRef}
         data={deferredRows}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onReloadContent}
+          colors={[COLORS.gold]} tintColor={COLORS.gold} progressBackgroundColor="#13161d" />}
         keyExtractor={(row) => row.filter}
         style={styles.homeScroll}
         contentContainerStyle={styles.homeContent}
@@ -8103,20 +8109,22 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
     setStartupVisible(false);
   }, []);
 
-  const reloadContent = async (force = true, options: { silent?: boolean; restoreSaved?: boolean } = {}) => {
+  const reloadContent = async (force = true, options: { silent?: boolean; restoreSaved?: boolean; manual?: boolean } = {}) => {
     if (contentLoadInFlightRef.current) {
       if (force && options.silent) pendingResumeRefreshRef.current = true;
       return;
     }
     if (!force && Date.now() - lastContentLoadRef.current < 2 * 60 * 1000) return;
     contentLoadInFlightRef.current = true;
-    const beforeRevision = contentRevisionRef.current;
+    const beforeRevision = rawContentRef.current.clientRevision;
     let remoteAccepted = false;
     const onlinePromise = internetIsReachable();
     const waitForForegroundCatalogIdle = () => startupDismissedRef.current && contentRef.current.items.length > 0
       ? waitForCatalogIdle()
       : Promise.resolve();
-    const refreshRestoredCatalog = prepareLiveContent(onlinePromise, waitForForegroundCatalogIdle);
+    const refreshRestoredCatalog = options.manual
+      ? prepareLiveContent(onlinePromise, waitForForegroundCatalogIdle, true)
+      : prepareLiveContent(onlinePromise, waitForForegroundCatalogIdle);
     const initialLoad = lastContentLoadRef.current === 0;
     const showRefreshIndicator = force && !initialLoad && !options.silent;
     const hadVisibleCatalog = contentRef.current.items.length > 0;
@@ -8223,6 +8231,14 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
       retryDelayRef.current = remoteAccepted ? 15_000 : Math.min(120_000, retryDelayRef.current * 2);
       contentLoadInFlightRef.current = false;
       if (showRefreshIndicator) setContentLoading(false);
+      if (options.manual && Platform.OS === 'android' && AppState.currentState === 'active') {
+        const message = !remoteAccepted
+          ? 'دریافت فهرست تازه ممکن نشد. فهرست قبلی در دسترس است.'
+          : beforeRevision === rawContentRef.current.clientRevision
+            ? 'فهرست فیلم و سریال به‌روز است.'
+            : 'فهرست فیلم و سریال به‌روز شد.';
+        ToastAndroid.show(message, ToastAndroid.SHORT);
+      }
       if (pendingResumeRefreshRef.current) {
         pendingResumeRefreshRef.current = false;
         if (AppState.currentState === 'active') void reloadContent(true, { silent: true, restoreSaved: true });
@@ -8832,7 +8848,13 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
   const rememberHomeScrollOffset = useCallback((offset: number) => {
     homeScrollOffsetRef.current = Math.max(0, offset);
   }, []);
-  const reloadHomeContent = useCallback(() => { void reloadContent(true); }, [content.items.length, dismissStartup]);
+  const reloadHomeContent = useCallback(() => {
+    if (contentLoadInFlightRef.current) {
+      if (Platform.OS === 'android') ToastAndroid.show('در حال بررسی فهرست فیلم و سریال…', ToastAndroid.SHORT);
+      return;
+    }
+    void reloadContent(true, { manual: true });
+  }, [dismissStartup]);
   const openMainMenu = useCallback(() => setMenuOpen(true), []);
   const openImdbRanking = useCallback((type: CatalogItem['type']) => { markCatalogInteraction(); setImdbRoute(type); }, []);
   const closeImdbRanking = useCallback(() => setImdbRoute(null), []);
@@ -9341,6 +9363,7 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
             imdbTop100={content.imdbTop100}
             featuredPeople={content.featuredPeople || EMPTY_FEATURED_PEOPLE}
             onReloadContent={reloadHomeContent}
+            refreshing={contentLoading}
             onOpen={openRootDetail}
             onBrowse={openCatalogFilter}
             onMenu={openMainMenu}
@@ -9442,7 +9465,7 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
         onVpnRetry={() => { void refreshVpnState(false); }}
       />
         </View>
-        {contentLoading ? (
+        {contentLoading && !content.items.length ? (
           <View pointerEvents="none" style={styles.refreshIndicator}>
             <ActivityIndicator color={COLORS.gold} size="small" />
           </View>

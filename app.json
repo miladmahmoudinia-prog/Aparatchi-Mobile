@@ -3,7 +3,7 @@
     "name": "آپاراتچی",
     "slug": "aparatchi-mobile",
     "scheme": "aparatchi",
-    "version": "0.16.60",
+    "version": "0.16.61",
     "orientation": "default",
     "icon": "./assets/aparatchi-app-icon-white.png",
     "userInterfaceStyle": "dark",
@@ -21,10 +21,19 @@
       "package": "com.aparatchi.mobile",
       "icon": "./assets/aparatchi-app-icon-white.png",
       "predictiveBackGestureEnabled": false,
-      "versionCode": 91,
+      "versionCode": 92,
       "permissions": [
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.RECEIVE_BOOT_COMPLETED"
+      ],
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.CAMERA"
       ]
     },
     "web": {

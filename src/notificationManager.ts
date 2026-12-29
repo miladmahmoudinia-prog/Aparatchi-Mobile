@@ -314,7 +314,7 @@ if (!TaskManager.isTaskDefined(CATALOG_TASK)) {
         base = { ...(restored || legacy), source: 'cache' };
       }
       const content = await refresh(base);
-      if (!content || content.source !== 'remote' || !Number.isFinite(Date.parse(content.updatedAt)) || Date.parse(content.updatedAt) < Date.parse(base.updatedAt)) throw Error('Catalog not verified');
+      if (!content || content.snapshotSaved === false || content.source !== 'remote' || !Number.isFinite(Date.parse(content.updatedAt)) || Date.parse(content.updatedAt) < Date.parse(base.updatedAt)) throw Error('Catalog not verified');
       await recordRun(content.updatedAt === base.updatedAt && content.clientRevision === base.clientRevision ? 'current' : 'updated');
       await syncEpisodeAlerts(content.items, true).catch(() => undefined);
       return BackgroundTask.BackgroundTaskResult.Success;

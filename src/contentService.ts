@@ -33,6 +33,7 @@ import {
 
 export type LoadedContent = CatalogPayload & {
   source: 'remote' | 'cache' | 'local';
+  snapshotSaved?: boolean;
 };
 
 const bundledBootstrap = bundledBootstrapJson as unknown as CatalogPayload;
@@ -1880,11 +1881,19 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
   const manifestPromise = verifiedManifest ? Promise.resolve(verifiedManifest) : fetchRemoteManifest(true).catch(() => null);
   const currentBootstrap = memoryBootstrapContent || normalizedLocalPayload();
 
-  const transport = (await manifestPromise)?.bootstrapParts;
-  const mirrors = remoteRepositoryUrlCandidates(remoteUrl, verifiedManifest?.commitSha);
+  const confirmed = await manifestPromise;
+  if (!confirmed?.clientRevision) return null;
+  const transport = confirmed.bootstrapParts;
+  const mirrors = remoteRepositoryUrlCandidates(remoteUrl, confirmed.commitSha);
   // A single coordinated request pool for segmented archives. Retry a failed
   // segment independently instead of downloading the whole archive per mirror.
-  if (transport) mirrors.sort((a,b) => Number(b.includes('raw.githubusercontent.com/')) - Number(a.includes('raw.githubusercontent.com/')));
+  if (transport) {
+    mirrors.sort((a,b) => Number(b.includes('raw.githubusercontent.com/')) - Number(a.includes('raw.githubusercontent.com/')));
+    const raw = mirrors.find(url => url.startsWith('https://raw.githubusercontent.com/') && url.includes('/main/'));
+    if (raw && confirmed.commitSha && /^[a-f0-9]{40}$/.test(confirmed.commitSha)) {
+      mirrors.unshift(raw.replace('/main/', '/' + confirmed.commitSha + '/'));
+    }
+  }
   const candidates = transport ? mirrors.slice(0, 1) : mirrors;
   const readPart = async (path: string, parent: AbortSignal) => {
     for (const base of mirrors) {
@@ -1991,7 +2000,8 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          try { await saveStartupSnapshot(parsed); } catch { /* keep a verified update visible even on a full disk */ }
+          let snapshotSaved = true;
+          try { await saveStartupSnapshot(parsed); } catch { snapshotSaved = false; }
           await writeCachedBootstrapPayload(rawBootstrapText, parsed);
           if (manifest?.bootstrapRevision) {
             cacheMetadata = {
@@ -2002,7 +2012,7 @@ export async function loadBootstrapContent(visibleUpdatedAt = '', verifiedManife
             };
             void writeCacheMetadata(cacheMetadata);
           }
-          resolve({ ...parsed, source: 'remote' });
+          resolve({ ...parsed, source: 'remote', snapshotSaved });
         } catch {
           // Another public mirror may still return the current revision.
         } finally {
@@ -2065,14 +2075,19 @@ const writeCacheMetadata = async (metadata: RemoteCacheMetadata) => {
   }
 };
 
-const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogManifest | null> => {
+let lastCatalogHeadProbe = 0;
+const fetchRemoteManifest = async (sourceOnly = false, explicit = false): Promise<RemoteCatalogManifest | null> => {
   const manifestUrl = REMOTE_CONTENT_MANIFEST_URL.trim();
   if (!manifestUrl) return null;
 
   const manifestCandidates = remoteRepositoryUrlCandidates(manifestUrl);
   if (!manifestCandidates.length) return null;
   // The configured publication endpoint is authoritative; mutable legacy CDN mirrors are not.
-  const rawCandidates = manifestCandidates.filter((candidate) => candidate === manifestUrl || /raw\.githubusercontent\.com/i.test(candidate));
+  // The retired default Pages deployment can return a successful but frozen
+  // manifest. It may still serve files that match an independently verified revision.
+  const rawCandidates = manifestCandidates.filter(candidate =>
+    /raw\.githubusercontent\.com/i.test(candidate) ||
+    (candidate === manifestUrl && !candidate.startsWith('https://miladmahmoudinia-prog.github.io/Aparatchi-Content/')));
   const mirrorCandidates = manifestCandidates.filter((candidate) => !rawCandidates.includes(candidate));
 
   const fetchManifestCandidate = async (candidate: string): Promise<RemoteCatalogManifest | null> => {
@@ -2175,8 +2190,9 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
     const sha = await fetchLatestRepositoryCommitSha();
     if (!sha) return null;
     const pinnedUrl = pinnedCdnUrlFor(manifestUrl, sha);
-    if (!pinnedUrl) return null;
-    const pinned = await fetchManifestCandidate(pinnedUrl);
+    const raw = rawCandidates.find(url => url.startsWith('https://raw.githubusercontent.com/') && url.includes('/main/'));
+    const urls = [raw?.replace('/main/', '/' + sha + '/'), pinnedUrl].filter((v): v is string => !!v);
+    const pinned = await firstValidManifest(urls);
     return pinned ? { ...pinned, commitSha: sha } : null;
   };
 
@@ -2188,12 +2204,23 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
   // resolved from GitHub API) is cryptographically immutable source truth and
   // keeps auto-sync working when raw.githubusercontent.com is throttled/blocked.
   if (sourceOnly) {
+    // A cached HTTP 200 on main can hide a new release. Consult HEAD on pull
+    // and at most once per ten minutes for routine checks. Bound the extra wait.
+    const recheck = explicit || Date.now() - lastCatalogHeadProbe >= 600_000;
+    if (recheck) lastCatalogHeadProbe = Date.now();
+    const headCheck = recheck ? fetchPinnedCdnManifest().catch(() => null) : null;
     const rawFast = await Promise.race([
       rawPromise,
       new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 1500)),
     ]);
-    if (rawFast && rawFast !== 'timeout') return rawFast;
-    const pinnedPromise = fetchPinnedCdnManifest();
+    if (rawFast && rawFast !== 'timeout') {
+      if (!headCheck) return rawFast;
+      const verified = await Promise.race([headCheck, new Promise<null>(resolve => setTimeout(() => resolve(null), explicit ? 5500 : 900))]);
+      if (!verified?.clientRevision) return rawFast;
+      return (Date.parse(verified.catalogUpdatedAt || '') || 0) >= (Date.parse(rawFast.catalogUpdatedAt || '') || 0)
+        ? verified : rawFast;
+    }
+    const pinnedPromise = headCheck || fetchPinnedCdnManifest();
     if (rawFast === null) return pinnedPromise;
     const winner = await Promise.race([
       rawPromise.then((value) => ({ source: 'raw' as const, value })),
@@ -2227,9 +2254,9 @@ const fetchRemoteManifest = async (sourceOnly = false): Promise<RemoteCatalogMan
  * already visible. Transport stays proportional to changed titles instead of
  * re-downloading/parsing the complete navigation file after every hourly sync.
  */
-export function prepareLiveContent(online: Promise<boolean>, waitUntilIdle: () => Promise<void> = async () => {}) {
+export function prepareLiveContent(online: Promise<boolean>, waitUntilIdle: () => Promise<void> = async () => {}, explicit = false) {
   // Probe the revision during disk restoration, but merge only against the restored base.
-  const manifest = online.then(connected => connected ? fetchRemoteManifest(true) : null).catch(() => null);
+  const manifest = online.then(connected => connected ? fetchRemoteManifest(true, explicit) : null).catch(() => null);
   return async (base: LoadedContent) => {
     const verified = await manifest;
     if (!verified?.clientRevision) return null;
@@ -2258,6 +2285,10 @@ export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<
   }
 
   const candidates = remoteRepositoryUrlCandidates(remoteUrl, manifest.commitSha);
+  const raw = candidates.find(url => url.startsWith('https://raw.githubusercontent.com/') && url.includes('/main/'));
+  if (raw && manifest.commitSha && /^[a-f0-9]{40}$/.test(manifest.commitSha)) {
+    candidates.splice(candidates.indexOf(raw), 1, raw.replace('/main/', '/' + manifest.commitSha + '/'));
+  }
   if (!candidates.length) return null;
 
   const controllers = candidates.map(() => new AbortController());
@@ -2300,9 +2331,10 @@ export async function loadLiveContent(base: LoadedContent, prefetched?: Promise<
           controllers.forEach((other, otherIndex) => {
             if (otherIndex !== index) other.abort();
           });
-          try { await saveStartupSnapshot(merged); } catch { resolve(null); return; }
+          let snapshotSaved = true;
+          try { await saveStartupSnapshot(merged); } catch { snapshotSaved = false; }
           await writeCachedLiveDelta(rawText, live);
-          resolve({ ...merged, source: 'remote' });
+          resolve({ ...merged, source: 'remote', snapshotSaved });
         } catch {
           // Another mirror may still have the manifest-matching live revision.
         } finally {

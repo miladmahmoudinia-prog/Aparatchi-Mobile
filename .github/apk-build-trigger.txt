@@ -1,1 +1,1 @@
-0.16.60 Android 91 - verified segmented recovery and category preview checks
+0.16.61 - Android test build 92 - live catalog recovery, pull to refresh and permission checks

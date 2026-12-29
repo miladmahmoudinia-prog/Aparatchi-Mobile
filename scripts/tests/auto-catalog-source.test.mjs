@@ -25,7 +25,7 @@ for(const live of [true,false]) test(`one GitHub revision pins delta and recover
 });
 test('a stale CDN cannot win an automatic check when Raw fails',async()=>{
  const urls=['https://raw.githubusercontent.com/u/r/main/manifest','https://cdn.test/manifest'];const called=[];
- const fetchManifest=vm.runInNewContext(extract(service,'const fetchRemoteManifest =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+ const fetchManifest=vm.runInNewContext(extract(service,'let lastCatalogHeadProbe =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
   REMOTE_CONTENT_MANIFEST_URL:urls[0],remoteRepositoryUrlCandidates:()=>urls,AbortController,setTimeout,clearTimeout,
   fetch:async url=>{called.push(url);return url.startsWith(urls[0])?{ok:false}:{ok:true,json:async()=>({revision:'stale'})};}});
  assert.equal(await fetchManifest(true),null);assert.equal(called.length,1);assert.ok(called[0].startsWith(urls[0]));
@@ -35,7 +35,7 @@ test('commit-SHA pinned CDN certifies source truth when Raw fails',async()=>{
  const rawUrl='https://raw.githubusercontent.com/miladmahmoudinia-prog/Aparatchi-Content/main/catalog-manifest.json';
  const pinnedUrl=`https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@${sha}/catalog-manifest.json`;
  const called=[];
- const fetchManifest=vm.runInNewContext(extract(service,'const fetchRemoteManifest =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+ const fetchManifest=vm.runInNewContext(extract(service,'let lastCatalogHeadProbe =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
   REMOTE_CONTENT_MANIFEST_URL:rawUrl,
   remoteRepositoryUrlCandidates:()=>[rawUrl,'https://cdn.jsdelivr.net/gh/miladmahmoudinia-prog/Aparatchi-Content@main/catalog-manifest.json'],
   fetchLatestRepositoryCommitSha:async()=>sha,
@@ -73,7 +73,7 @@ test('reconnect wakes sync once, with no duplicate from an old startup sample or
 
 test('a fast stale Pages manifest cannot mask a newer Raw revision',async()=>{
  const urls=['https://pages.test/manifest','https://raw.githubusercontent.com/u/r/main/manifest'];
- const fetchManifest=vm.runInNewContext(extract(service,'const fetchRemoteManifest =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+ const fetchManifest=vm.runInNewContext(extract(service,'let lastCatalogHeadProbe =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
   REMOTE_CONTENT_MANIFEST_URL:urls[0],remoteRepositoryUrlCandidates:()=>urls,AbortController,setTimeout,clearTimeout,
   asString:v=>String(v||''),asNumber:v=>Number(v||0),cacheMetadata:{},
   fetch:async url=>{
@@ -82,4 +82,26 @@ test('a fast stale Pages manifest cannot mask a newer Raw revision',async()=>{
    return {ok:true,json:async()=>({revision:newer?'fresh':'stale',catalogUpdatedAt:newer?'2026-12-29':'2026-12-28'})};
   }});
  assert.equal((await fetchManifest(true)).revision,'fresh');
+});
+
+test('manual refresh checks a commit even if main returns a valid but stale response',async()=>{
+ const raw='https://raw.githubusercontent.com/u/r/main/catalog-manifest.json', sha='b'.repeat(40);
+ const fetchManifest=vm.runInNewContext(extract(service,'let lastCatalogHeadProbe =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+  REMOTE_CONTENT_MANIFEST_URL:raw,remoteRepositoryUrlCandidates:()=>[raw],
+  fetchLatestRepositoryCommitSha:async()=>sha,pinnedCdnUrlFor:()=>'',AbortController,setTimeout,clearTimeout,
+  asString:v=>String(v||''),asNumber:v=>Number(v||0),cacheMetadata:{},fetch:async url=>{
+   const newer=url.includes(sha);
+   return {ok:true,json:async()=>({revision:'r',clientRevision:newer?'fresh':'stale',catalogUpdatedAt:newer?'2026-12-30':'2026-12-29'})};
+  }});
+ const result=await fetchManifest(true,true);
+ assert.equal(result.clientRevision,'fresh');
+ assert.equal(result.commitSha,sha);
+});
+
+test('retired Pages alone cannot mark an offline phone as updated',async()=>{
+ const pages='https://miladmahmoudinia-prog.github.io/Aparatchi-Content/catalog-manifest.json';
+ const fetchManifest=vm.runInNewContext(extract(service,'let lastCatalogHeadProbe =','/**\n * Apply the current cumulative')+';fetchRemoteManifest',{
+  REMOTE_CONTENT_MANIFEST_URL:pages,remoteRepositoryUrlCandidates:()=>[pages],AbortController,setTimeout,clearTimeout,
+  fetch:assert.fail});
+ assert.equal(await fetchManifest(true),null);
 });
