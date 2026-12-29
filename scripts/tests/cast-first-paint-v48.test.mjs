@@ -1,3 +1,5 @@
+import vm from 'node:vm';
+import {stripTypeScriptTypes} from 'node:module';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -17,9 +19,19 @@ test('direct small TMDB portrait wins before proxy; prefetch only the primary pe
   assert.ok(p.indexOf("'/t/p/w185/'")<p.indexOf('https://wsrv.nl/'));
   assert.ok(app.includes('.map((person) => personImageCandidates(person.image)[0])'));
 });
-test('public publication endpoint can certify a catalog while the private origin is unavailable',()=>{
+test('public publication endpoint can certify a catalog while the private origin is unavailable',async()=>{
   assert.ok(config.includes('EXPO_PUBLIC_CATALOG_BASE_URL'));
-  assert.ok(service.includes('candidate === manifestUrl || /raw'));
+  const publicUrl='https://published.example.test/catalog-manifest.json';
+  const rawUrl='https://raw.githubusercontent.com/u/r/main/catalog-manifest.json';
+  const code=service.slice(service.indexOf('let lastCatalogHeadProbe ='),service.indexOf('/**\n * Apply the current cumulative'));
+  const check=vm.runInNewContext(stripTypeScriptTypes(code)+';fetchRemoteManifest',{
+    REMOTE_CONTENT_MANIFEST_URL:publicUrl, remoteRepositoryUrlCandidates:()=>[publicUrl,rawUrl],
+    AbortController,setTimeout,clearTimeout,cacheMetadata:{},asString:v=>String(v||''),asNumber:v=>Number(v||0),
+    fetch:async url=>url.startsWith(publicUrl)
+      ? {ok:true,json:async()=>({revision:'verified',clientRevision:'published',catalogUpdatedAt:'2026-12-30'})}
+      : {ok:false}
+  });
+  assert.equal((await check(true)).clientRevision,'published');
   assert.ok(config.includes('https://miladmahmoudinia-prog.github.io/Aparatchi-Content/'));
 });
 test('one persistent root navigation cannot be displaced by detail hydration or IMDb',()=>{
