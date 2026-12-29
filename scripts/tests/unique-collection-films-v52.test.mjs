@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -29,7 +30,7 @@ test('collection folders and detail rail use the same unique-film rule',()=>{
   assert.match(app,/if \(members.length < 2\) return null;/);
 });
 test('audit distinct-film counts against bundled real data', {skip:!fs.existsSync('src/catalogBootstrap.json')},()=>{
-  const {items}=JSON.parse(fs.readFileSync('src/catalogBootstrap.json','utf8'));
+  const {items}=readBundle();
   const groups=new Map();
   for (const film of items) {
     if (film.type!=='movie'||!film.collectionId) continue;

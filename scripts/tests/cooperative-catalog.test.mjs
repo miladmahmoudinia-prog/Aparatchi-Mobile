@@ -1,3 +1,4 @@
+import { readBundle } from '../bundle-transport.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
@@ -11,7 +12,7 @@ const end = service.indexOf('\nconst normalizedLocalPayload', start);
 const source = stripTypeScriptTypes(service.slice(start, end));
 
 test('real cooperative normalizer produces the same complete payload as the synchronous path', async () => {
-  const bootstrap = JSON.parse(fs.readFileSync('src/catalogBootstrap.json', 'utf8'));
+  const bootstrap = readBundle();
   const exports = {};
   const config = new Proxy({ CONTENT_REPOSITORY_BASES: ['https://example.com/'] }, {
     get: (target, key) => target[key] ?? '',
@@ -22,7 +23,8 @@ test('real cooperative normalizer produces the same complete payload as the sync
   vm.runInNewContext(compiled, {
     exports, setTimeout, clearTimeout, URL, Date, console,
     require: (name) => {
-      if (name === './catalogBootstrap.json') return bootstrap;
+      if (name === './bundledTransport') return bootstrap;
+      if (name === './startupParts') return { assembleStartup: assert.fail };
       if (name === './config') return config;
       if (name === './startupSnapshot') return { saveStartupSnapshot: async () => {} };
       if (name === './data') return { CATALOG: [], VERIFIED_IRANIAN_SCHEDULE: [] };
@@ -46,7 +48,7 @@ test('real cooperative normalizer produces the same complete payload as the sync
 });
 
 test('normalization yields before completing a complete catalog and preserves every valid row in order', async () => {
-  const values = JSON.parse(fs.readFileSync('src/catalogBootstrap.json', 'utf8')).items;
+  const values = readBundle().items;
   let processed = 0;
   let yields = 0;
   let previous = 0;
