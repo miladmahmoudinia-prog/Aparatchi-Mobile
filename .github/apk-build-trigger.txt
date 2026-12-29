@@ -1,1 +1,1 @@
-0.16.60 segmented catalog recovery and stable category grids - Android 91
+0.16.60 Android 91 - verified segmented recovery and category preview checks

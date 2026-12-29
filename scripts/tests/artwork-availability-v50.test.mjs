@@ -16,7 +16,10 @@ test('mirrored portraits and IMDb posters have raw and CDN fallbacks',()=>{
 test('category has real first-frame matching entries before cooperative full filtering completes',()=>{
   const list=app.slice(app.indexOf('function CatalogListScreen('),app.indexOf('function SimpleSearchScreen('));
   assert.ok(list.includes('fastCatalogFilterMatch(item, initialFilter)'));
-  assert.ok(list.includes('first.length >= 16'));
+  assert.ok(list.includes('homeShelfPreviews.get(catalog)?.get(initialFilter)'));
+  assert.ok(list.includes('preview.filter(item => fastCatalogFilterMatch(item, initialFilter))'));
+  assert.ok(list.includes('firstFrameItems.length ? undefined'));
+  assert.ok(app.includes('onPreview?.(filtered.slice(0, 20))'));
   assert.ok(list.includes(': firstFrameItems'));
   assert.ok(list.includes('matchingItems ?'));
 });
