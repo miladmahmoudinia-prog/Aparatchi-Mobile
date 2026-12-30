@@ -24,13 +24,13 @@ test('main horizontal catalog keeps Android edge posters mounted without duplica
 });
 
 
-test('home vertical list keeps nested poster rails attached while scrolling', () => {
+test('home limits initial poster rails and clips offscreen rows only on Android', () => {
   const start = source.indexOf('const HomeScreen = memo(function HomeScreen');
   const end = source.indexOf('type CategoryCardConfig', start);
   const block = source.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.ok(block.includes('removeClippedSubviews={false}'));
-  assert.ok(block.includes('initialNumToRender={4}'));
+  assert.ok(block.includes("removeClippedSubviews={Platform.OS === 'android'}"));
+  assert.ok(block.includes('initialNumToRender={2}'));
   assert.ok(block.includes('maxToRenderPerBatch={2}'));
   assert.ok(block.includes('windowSize={5}'));
   assert.ok(block.includes('.slice(0, 6)'));
