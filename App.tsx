@@ -83,7 +83,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-const APP_DISPLAY_VERSION = '0.16.62';
+const APP_DISPLAY_VERSION = '0.16.63';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -1992,7 +1992,7 @@ const localArtworkForItem = (_item: CatalogItem) => undefined;
 function Logo() {
   return (
     <View style={styles.logoBrandRow}>
-      <Image source={require('./assets/aparatchi-logo-transparent.png')} style={styles.logoMark} contentFit="contain" />
+      <Image source={require('./assets/launcher-mark.generated.png')} style={styles.logoMark} contentFit="contain" />
       <View style={styles.logoWrap}>
         <Text style={styles.logo}>آپاراتچی</Text>
         <Text style={styles.logoTag}>دنیای فیلم و سریال</Text>
@@ -5863,7 +5863,7 @@ function SeriesEpisodeShowcase({
     .sort(compareEpisodeGroupsOldestFirst), [item.downloads]);
   const seasons = useMemo(() => groups.reduce<Record<number, DownloadSection[]>>((result, group) => {
     const season = Number(group.seasonNumber || 1);
-    result[season] = [...(result[season] || []), group];
+    (result[season] ||= []).push(group);
     return result;
   }, {}), [groups]);
   const seasonNumbers = useMemo(() => Object.keys(seasons).map(Number).sort((a, b) => b - a), [seasons]);
@@ -6240,6 +6240,8 @@ function DetailModal({
   // those real links while the richer detail shard is still hydrating.
   const downloadGroups = item.downloads || [];
   const episodeGroups = downloadGroups.filter((group) => isEpisodeSection(group) && episodeSectionHasUsableMedia(group));
+  const hasEpisodeList = item.type === 'series' && Number(item.episodeCount) > 0 &&
+    episodeGroups.length >= Number(item.episodeCount);
   const standaloneOperatorGroups = downloadGroups.filter((group) => !isEpisodeSection(group) && operatorFilesFor(group.files).length > 0);
   const standaloneOperatorPlayFile = standaloneOperatorGroups.flatMap((group) => operatorFilesFor(group.files)).find((file) => downloadModeFor(file) === 'operator-play');
   const latestEpisode = detailBodyReady ? newestEpisodeGroup(item) : null;
@@ -6325,12 +6327,12 @@ function DetailModal({
               </>
             ) : null}
             <PeopleSection item={item} onOpen={onOpenPerson} />
-            {item.detailPath && !item.detailLoaded ? (
+            {item.detailPath && !item.detailLoaded && (!hasEpisodeList || detailLoadFailed) ? (
               <View style={{ padding: 16, alignItems: 'center', gap: 10 }}>
                 {!detailLoadFailed ? <ActivityIndicator color={COLORS.gold} /> : null}
                 <Text style={{ color: COLORS.gold, textAlign: 'center' }}>
                   {detailLoadFailed
-                    ? 'جزئیات این عنوان دریافت نشد. برای دیدن لینک‌ها دوباره تلاش کنید.'
+                    ? hasEpisodeList ? 'فهرست قسمت‌ها آماده است. جزئیات بیشتر دریافت نشد.' : 'جزئیات این عنوان دریافت نشد. برای دیدن لینک‌ها دوباره تلاش کنید.'
                     : item.type === 'series' ? 'در حال دریافت فهرست کامل قسمت‌ها…' : 'در حال دریافت اطلاعات کامل…'}
                 </Text>
                 {detailLoadFailed ? (
@@ -6499,7 +6501,7 @@ function PlayerEpisodesOverlay({
 }) {
   const seasons = useMemo(() => groups.reduce<Record<number, DownloadSection[]>>((result, group) => {
     const season = Number(group.seasonNumber || 1);
-    result[season] = [...(result[season] || []), group];
+    (result[season] ||= []).push(group);
     return result;
   }, {}), [groups]);
   const seasonNumbers = useMemo(() => Object.keys(seasons).map(Number).sort((a, b) => b - a), [seasons]);
@@ -8008,7 +8010,7 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
   const [contentResolved, setContentResolved] = useState(() => content.items.length > 0);
   const [contentLoading, setContentLoading] = useState(false);
   const [contentOffline, setContentOffline] = useState(false);
-  const [startupVisible, setStartupVisible] = useState(true);
+  const [startupVisible, setStartupVisible] = useState(() => content.items.length === 0);
   const [homeScrollTopSignal, setHomeScrollTopSignal] = useState(0);
   const [downloads, setDownloads] = useState<DownloadRecord[]>([]);
   const downloadsRef = useRef<DownloadRecord[]>([]);
@@ -8194,8 +8196,7 @@ function AppContent({ onStartupReady }: { onStartupReady?: () => void }) {
         startupFallbackContentRef.current = cachedContent;
         applyContent(cachedContent);
       }
-      // Prefer the verified current revision before revealing Home; the independent
-      // 4.5-second startup deadline still guarantees offline/cached access.
+      // Home can already paint the complete local navigation snapshot while we refresh.
       const online = await onlinePromise;
       setContentOffline(!online);
 
@@ -9766,7 +9767,7 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.border,
   },
   logoBrandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  logoMark: { width: 34, height: 34, borderRadius: 11, borderWidth: 1, borderColor: 'rgba(216,180,90,0.36)' },
+  logoMark: { width: 38, height: 38 },
   logoWrap: { alignItems: 'flex-end' },
   logo: { ...rtlText, color: COLORS.text, fontSize: 22, fontWeight: '900', letterSpacing: -1 },
   logoTag: { ...rtlText, color: COLORS.gold, fontSize: 8, fontWeight: '700', marginTop: -1 },

@@ -114,7 +114,18 @@ for (const base of [...new Set(repositoryBases)]) {
 
 if (verifiedCatalog) {
   const value = verifiedCatalog;
-  await buildDetailPreviews(value);
+  // Read the larger index only on the build runner. Its hash binds the
+  // preview to the same immutable revision as the installed startup data.
+  let previewData = value;
+  for (const base of repositoryBases) {
+    const raw = await fetchCurrent(base, 'catalog-index.json');
+    if (!raw || createHash('sha256').update(raw).digest('hex') !== value.clientRevision) continue;
+    const index = JSON.parse(raw);
+    if (index.items?.length === value.items.length) { previewData=index; break; }
+  }
+  const episodes=previewData.items.filter(x=>x.type==='series').reduce((n,x)=>n+(x.downloads?.length||0),0);
+  console.log('Lazy episode rows', episodes, 'indexed cast', previewData!==value);
+  await buildDetailPreviews(previewData);
   const compact = compactForApkStartup(value);
   const serialized = `${JSON.stringify(compact)}\n`;
   writeBundle(serialized);

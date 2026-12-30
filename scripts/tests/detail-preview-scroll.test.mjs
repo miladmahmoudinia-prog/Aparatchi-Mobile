@@ -13,7 +13,11 @@ test('bundled descriptions and people load synchronously from one bucket without
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'aparatchi-previews-'));
   try {
     const bundle = readBundle();
-    await buildDetailPreviews(bundle, root);
+    const episodes = Array.from({length:16},(_,i)=>({id:'s1e'+(i+1),seasonNumber:1,episodeNumber:i+1,
+      files:[{id:'p'+i,mode:'play',url:'https://cdn.upera.tv/film/'+i+'.m3u8'}]}));
+    const show={id:'show16',type:'series',ir:true,detailPath:'catalog-items/show16.json',episodeCount:16,
+      latestEpisode:{seasonNumber:1,episodeNumber:16},downloads:episodes,detailLoaded:false};
+    await buildDetailPreviews({items:[...bundle.items,show]}, root);
     let reads = 0;
     const previewExports = {};
     vm.runInNewContext(compile(fs.readFileSync(path.join(root,'src/detailPreviews.generated.ts'),'utf8')), {
@@ -35,7 +39,7 @@ test('bundled descriptions and people load synchronously from one bucket without
         throw Error(name);
       },
     });
-    const original = bundle.items.find(i=>i.overview && i.people?.length && i.detailPath);
+    const original = bundle.items.find(i=>i.type==='movie' && i.overview && i.people?.length && i.detailPath);
     const summary = {...original,overview:'',people:[],detailLoaded:false,downloads:[]};
     const result = exports.getCatalogItemPreview(summary);
     assert.equal(reads,1);
@@ -43,6 +47,12 @@ test('bundled descriptions and people load synchronously from one bucket without
     assert.ok(result.people.length > 0 && result.people.every(p=>p.id));
     assert.equal(result.detailLoaded,false);
     assert.equal(result.downloads,summary.downloads);
+    const one = {...show,downloads:[episodes[15]]};
+    const list=exports.getCatalogItemPreview(one);
+    assert.equal(list.downloads.length,16);
+    assert.equal(list.detailLoaded,false);
+    assert.equal(list.downloads[0].files[0].url,episodes[0].files[0].url);
+    assert.equal(exports.getCatalogItemPreview({...one,detailPath:'other.json'}).downloads.length,1);
     const newer = {...summary,detailPath:'catalog-items/new-revision.json'};
     assert.equal(exports.getCatalogItemPreview(newer),newer,'never use stale metadata for a new immutable version');
   } finally { fs.rmSync(root,{recursive:true,force:true}); }

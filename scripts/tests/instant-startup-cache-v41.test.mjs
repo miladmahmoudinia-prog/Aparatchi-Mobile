@@ -19,7 +19,7 @@ test('APK carries the complete current startup navigation snapshot', () => {
 for (const count of [0, 1, 6755]) test(`startup first render with ${count} usable local items`, () => {
   const state = app.match(/const \[startupVisible, setStartupVisible\] = (useState\([^\n]+\));/)[1];
   const startupVisible = vm.runInNewContext(state, { content: { items: Array(count) }, useState: f => typeof f === 'function' ? f() : f });
-  assert.equal(startupVisible, true);
+  assert.equal(startupVisible, count === 0);
   assert.match(app, /startupFallbackTimer = setTimeout/);
 });
 

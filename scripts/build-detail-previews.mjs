@@ -6,11 +6,12 @@ export async function buildDetailPreviews(payload, targetRoot = root) {
   const buckets = Array.from({length: 64}, () => ({}));
   let count = 0;
   for (const item of payload.items || []) {
-    if (!item.detailPath || (!item.overview && !item.people?.length)) continue;
+    const episodes = item.type==='series' ? (item.downloads||[]).filter(g=>g.episodeNumber>0 && g.files?.length) : [];
+    if (!item.detailPath || (!item.overview && !item.people?.length && !episodes.length)) continue;
     const key = `${item.type}:${item.id}`;
     let hash = 0;
     for (let i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-    buckets[hash % 64][key] = {detailPath:item.detailPath, overview:item.overview || '', people:item.people || []};
+    buckets[hash % 64][key] = {detailPath:item.detailPath, overview:item.overview || '', people:item.people || [], ...(episodes.length?{episodes}:{})};
     count++;
   }
   const dir = path.join(targetRoot, 'src/detail-previews');

@@ -2723,13 +2723,19 @@ const detailSatisfiesSummary = (summary: CatalogItem, detail: CatalogItem) => {
 export function getCatalogItemPreview(summary: CatalogItem): CatalogItem {
   const full = getCachedCatalogItemDetail(summary);
   if (full) return full;
-  if (!summary.detailPath || (summary.overview && summary.people?.length)) return summary;
+  if (!summary.detailPath) return summary;
   const preview = require('./detailPreviews.generated').readDetailPreview(`${summary.type}:${summary.id}`);
   if (!preview || preview.detailPath !== summary.detailPath) return summary;
+  const episodes = summary.type === 'series' && preview.episodes?.length
+    ? normalizeDownloads(preview.episodes, summary.ir) : [];
+  const cast = normalizeSummaryPeoplePreview(preview.people, summary.id);
+  const extend = episodes.length > (summary.downloads?.length || 0) &&
+    detailSatisfiesSummary(summary, {...summary, downloads:episodes});
   return {
     ...summary,
     overview: summary.overview || asString(preview.overview),
-    people: summary.people?.length ? summary.people : normalizeSummaryPeoplePreview(preview.people, summary.id),
+    people: cast.length > (summary.people?.length || 0) ? cast : summary.people,
+    ...(extend ? {downloads:episodes} : {}),
   };
 }
 
