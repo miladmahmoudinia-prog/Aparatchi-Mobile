@@ -1,2 +1,3 @@
 0.16.62 Android 93 - provider artwork and edition classification
 Visible version verified
+Verify bounded image retry during continuous scroll

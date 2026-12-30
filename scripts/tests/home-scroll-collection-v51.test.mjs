@@ -49,7 +49,7 @@ test('Home ranks each candidate once and keeps real cross-shelf membership and s
 test('scrolling queues speculative backup images but the primary is immediate, then retry continues at idle',()=>{
  const h=artworkHarness(); h.setScrolling(true);
  assert.deepEqual([...h.render(['first','second'],true).sources],['first']);
- h.tick(); assert.deepEqual([...h.render(['first','second'],true).sources],['first']);
+ h.tick(320); assert.deepEqual([...h.render(['first','second'],true).sources],['first']);
  h.setScrolling(false); h.tick(250); assert.deepEqual([...h.render(['first','second'],true).sources],['first','second']);
 });
 
@@ -80,4 +80,14 @@ test('audit real bundled collection identities without guessing a new translatio
   else pending.push({id,original:title.official||null});
  }
  console.log('Collection audit:',JSON.stringify({visible:visible.length,reviewed:verified,pending:pending.length,unreviewed:pending}));
+});
+
+test('continuous scrolling cannot starve the secondary route',()=>{
+ const h=artworkHarness(); h.setScrolling(true);
+ const urls=['original','resized','other'];
+ assert.deepEqual([...h.render(urls,true).sources],['original']);
+ h.tick(320);
+ assert.deepEqual([...h.render(urls,true).sources],['original']);
+ h.tick(250);
+ assert.deepEqual([...h.render(urls,true).sources],['original','resized']);
 });

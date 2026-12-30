@@ -21,6 +21,6 @@ export function harness() {
   return {
     render: (urls, defer=false) => { cursor = 0; const result = context.hook(urls,defer); effects.splice(0).forEach(fn => fn()); return result; },
     setScrolling: value => { scrolling=value; },
-    tick: (expectedMs=700) => { const pending = [...timers.values()]; timers.clear(); pending.forEach(t => {assert.equal(t.ms,expectedMs); t.fn();}); },
+    tick: (expectedMs=500) => { const pending = [...timers.values()]; timers.clear(); pending.forEach(t => {assert.equal(t.ms,expectedMs); t.fn();}); },
   };
 }
