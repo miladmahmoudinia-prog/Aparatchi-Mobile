@@ -1,8 +1,15 @@
+import { browseRecord } from '../src/catalogShelfPolicy.ts';
+import { reconcileEditions } from '../src/editionPolicy.ts';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export async function buildDetailPreviews(payload, targetRoot = root) {
+  const browse = Object.create(null);
+  const empty = Object.create(null);
+  for (const item of reconcileEditions(payload.items || [])) {
+    if (item.detailPath) browse[item.detailPath] = browseRecord(item, empty);
+  }
   const buckets = Array.from({length: 64}, () => ({}));
   let count = 0;
   for (const item of payload.items || []) {
@@ -16,6 +23,8 @@ export async function buildDetailPreviews(payload, targetRoot = root) {
   }
   const dir = path.join(targetRoot, 'src/detail-previews');
   await fs.mkdir(dir, {recursive:true});
+  await fs.writeFile(path.join(targetRoot, 'src/browse-index.generated.json'),JSON.stringify(browse));
+  console.log('Prepared shelves',Object.keys(browse).length,'Iranian movies',Object.values(browse).filter(x=>x.shelf==='iranian-movies').length);
   await Promise.all(buckets.map((bucket, i) => fs.writeFile(path.join(dir, `${i}.json`), JSON.stringify(bucket))));
   // Static literal requires let Metro bundle all chunks without evaluating
   // any chunk until the user opens a title belonging to it.

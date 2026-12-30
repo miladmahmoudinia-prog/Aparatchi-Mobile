@@ -43,8 +43,8 @@ test('verified animation and anime are not foreign series; ambiguous tags do not
 });
 test('home and category paging use the same policy; old operator entry points are hidden',()=>{
   const app=fs.readFileSync('App.tsx','utf8');
-  assert.equal((app.match(/if \(VERIFIED_SHELF_FILTERS\.has\(filter\)\) return strictShelfMatch\(item, filter\);/g)||[]).length,2);
-  assert.match(app,/if \(identity\.korean !== filter\.startsWith\('korean-'\)\) return false/);
+  assert.equal((app.match(/if \(VERIFIED_SHELF_FILTERS\.has\(filter\)\) return strictShelfMatch\(item, filter\);/g)||[]).length,1);
+  assert.match(fs.readFileSync('src/catalogShelfPolicy.ts','utf8'),/if \(identity\.korean !== filter\.startsWith\('korean-'\)\) return false/);
   assert.doesNotMatch(app,/\{\s*filter:\s*'mobile-operator'/);
   assert.match(app,/const visible = withoutRetiredOperator\(item\);/);
   assert.match(app,/case 'mobile-operator': return false/);
@@ -68,4 +68,34 @@ test('reviewed aliases and suspect Korean films are classified consistently',()=
  }
  assert.equal(isRegionalClassificationPending({...series,type:'movie',name:'Sample',overview:'این فیلم کره‌ای درباره...',countryCodes:['US'],originalLanguage:'en'}),true);
  assert.equal(isRegionalClassificationPending({...series,type:'movie',name:'Sample',overview:'A man visits Korea'}),false);
+});
+
+test('full categories are cached before navigation, including updates beyond the 20 visible cards',async()=>{
+ const {browseRecord}=await import('../../src/catalogShelfPolicy.ts');
+ const {stripTypeScriptTypes}=await import('node:module');
+ const vm=await import('node:vm');
+ const app=fs.readFileSync('App.tsx','utf8');
+ const cache=new WeakMap();
+ const rows=['latest','updated','iranian-movies','foreign-movies','animation-movies','iranian-series','foreign-series','kids','programs','religious','documentaries','short-films'].map(filter=>({filter}));
+ const index=Object.create(null);
+ const catalog=Array.from({length:7068},(_,i)=>({id:String(i),type:'movie',ir:i%4===0,countryCodes:[i%4===0?'IR':'US'],name:'Fixture',genres:['Drama'],categoryKeys:['movies'],detailPath:'catalog-items/'+i+'.json'}));
+ for (const x of catalog) index[x.detailPath]=browseRecord(x,{});
+ const build=vm.runInNewContext(stripTypeScriptTypes(app.slice(app.indexOf('const buildHomeCatalogRows ='),app.indexOf('const HomeCatalogSection =')))+';buildHomeCatalogRows',{
+   HOME_CATALOG_ROWS:rows,catalogFilterCache:cache,preparedShelves:index,browseRecord,
+   HOME_SHELF_LIMIT:20,RECENT_FEED_LIMIT:100,reviewedGeneralDocs:new Set(),
+   itemLanguages:()=>['dubbed'],isLatestMovieItem:()=>true,isUpdatedEpisodicItem:()=>false,catalogItemTimestamp:i=>+i.id,
+ });
+ const rail=build(catalog).find(r=>r.filter==='iranian-movies');
+ assert.equal(rail.items.length,20);
+ const full=cache.get(catalog).get('iranian-movies');
+ assert.equal(full.length,1767);
+ assert.equal(full[20],catalog[80]);
+ assert.equal(full.at(-1),catalog[7064]);
+ assert.equal(cache.get(catalog).get('movie').length,7068);
+ assert.equal(cache.get(catalog).get('dubbed').length,5301);
+ const changed=[{...catalog[0],ir:false,countryCodes:['US'],detailPath:'new.json'},...catalog.slice(1)];
+ build(changed);
+ assert.equal(cache.get(changed).get('iranian-movies').length,1766);
+ assert.equal(cache.get(changed).get('foreign-movies')[0],changed[0]);
+ assert.equal(full.length,1767);
 });

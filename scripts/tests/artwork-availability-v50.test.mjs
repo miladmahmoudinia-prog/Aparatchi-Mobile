@@ -18,10 +18,10 @@ test('category has real first-frame matching entries before cooperative full fil
   assert.ok(list.includes('fastCatalogFilterMatch(item, initialFilter)'));
   assert.ok(list.includes('homeShelfPreviews.get(catalog)?.get(initialFilter)'));
   assert.ok(list.includes('preview.filter(item => fastCatalogFilterMatch(item, initialFilter))'));
-  assert.ok(list.includes('firstFrameItems.length ? undefined'));
+  assert.ok(list.includes('items.length > firstFrameItems.length'));
   assert.ok(app.includes('onPreview?.(filtered.slice(0, 20))'));
   assert.ok(list.includes(': firstFrameItems'));
-  assert.ok(list.includes('matchingItems ?'));
+  assert.ok(list.includes('cachedItems ?'));
 });
 test('complete detail without credits keeps valid preview credits',()=>{
   assert.ok(service.includes('people: normalized.people?.length ? normalized.people : summary.people'));

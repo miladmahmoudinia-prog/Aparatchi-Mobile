@@ -32,6 +32,7 @@ test('Home ranks each candidate once and keeps real cross-shelf membership and s
  const cache=new WeakMap();
  const rows=[{filter:'latest',title:'new'},{filter:'updated',title:'updated'},{filter:'foreign-movies',title:'foreign'}];
  const build=vm.runInNewContext(stripTypeScriptTypes(source)+';buildHomeCatalogRows',{
+  preparedShelves:{},browseRecord:i=>({shelf:i.type==='movie'?'foreign-movies':'',general:true,iranian:false}),itemLanguages:()=>[],fastCatalogFilterMatch:()=>false,
   HOME_CATALOG_ROWS:rows,RECENT_FEED_LIMIT:100,HOME_SHELF_LIMIT:20,catalogFilterCache:cache,catalogItemTimestamp:item=>{calls++;return item.t;},isLatestMovieItem:item=>item.type==='movie',
   isUpdatedEpisodicItem:item=>item.type==='series',summaryMatchesHomeFilter:(item,filter)=>filter==='foreign-movies'&&item.type==='movie',
  });
@@ -41,6 +42,7 @@ test('Home ranks each candidate once and keeps real cross-shelf membership and s
  assert.deepEqual(Array.from(actual[0].items,i=>i.id),expected('movie').slice(0,20));
  assert.deepEqual(Array.from(actual[1].items,i=>i.id),expected('series').slice(0,20));
  assert.equal(actual[2].items.length,20);
+ assert.deepEqual(Array.from(cache.get(fixture).get('foreign-movies'),i=>i.id),fixture.filter(i=>i.type==='movie').map(i=>i.id));
  assert.deepEqual(Array.from(cache.get(fixture).get('latest'),i=>i.id),expected('movie'));
  assert.deepEqual(Array.from(cache.get(fixture).get('updated'),i=>i.id),expected('series'));
  assert.equal(calls,fixture.length);

@@ -5,7 +5,7 @@ import reviewedCollectionNames from './src/reviewedCollectionNames.json';
 import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
 import { uniqueCollectionFilms } from './src/collectionMembers';
 import { reconcileEditions } from './src/editionPolicy';
-import { catalogShelfIdentity, isRegionalClassificationPending, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
+import { normalizeComparableText, hasCategory, isIranianItem, isAnimatedItem, isAnimationItem, isAnimeItem, isUnresolvedAnimatedSeries, isReligiousItem, isQuranItem, isKidsItem, isProgramItem, reviewedGeneralDocs, isDocumentaryItem, isWildlifeDocumentaryItem, browseRecord, type BrowseRecord, catalogShelfIdentity, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
 import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle, waitForCatalogIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
@@ -83,7 +83,7 @@ import {
   syncEpisodeAlerts,
 } from './src/notificationManager';
 
-const APP_DISPLAY_VERSION = '0.16.63';
+const APP_DISPLAY_VERSION = '0.16.64';
 
 type MainTab = 'home' | 'categories' | 'search' | 'favorites' | 'downloads';
 type ScheduleFilter = 'all' | 'iranian' | 'foreign';
@@ -390,15 +390,6 @@ const isDownloadableMediaUrl = (url: string) =>
   /\.(?:mp4|m4v|mov|webm|mkv)(?:$|[?#])/i.test(url);
 
 
-
-const normalizeComparableText = (value?: string) =>
-  String(value || '')
-    .toLowerCase()
-    .normalize('NFKC')
-    .replace(/[يى]/g, 'ی')
-    .replace(/ك/g, 'ک')
-    .replace(/[^a-z0-9؀-ۿ]+/g, ' ')
-    .trim();
 
 const RELATED_GENERIC_CATEGORY_KEYS = new Set([
   'movies', 'series', 'iranian-movies', 'foreign-movies', 'iranian-series', 'foreign-series',
@@ -1152,49 +1143,6 @@ const catalogItemTimestamp = (item: CatalogItem) => {
   return Number.isFinite(timestamp) ? timestamp : 0;
 };
 
-const hasCategory = (item: CatalogItem, key: string) =>
-  Boolean(item.categoryKeys?.includes(key));
-
-const isIranianItem = (item: CatalogItem) => {
-  if (catalogShelfIdentity(item).korean) return false;
-  const titleText = normalizeComparableText(`${item.nameFa || ''} ${item.name || ''}`);
-  if (
-    String(item.id || '') === '2fa8a430-d3de-11f1-b3f6-d5747067b29a' ||
-    titleText.includes('the westies') ||
-    titleText.includes('وستی ها') ||
-    titleText.includes('وستی‌ها')
-  ) return false;
-  const language = String(item.originalLanguage || '').toLowerCase();
-  const countryCodes = (item.countryCodes || []).map((value) => String(value).toUpperCase());
-  const primaryCountry = countryCodes[0] || '';
-  // Explicit production-country metadata is stronger than stale language/ir
-  // flags. Language is only a fallback when no country was supplied at all.
-  if (primaryCountry) return primaryCountry === 'IR';
-  if (language) return language === 'fa';
-  return Boolean(item.ir);
-};
-
-const isKoreanItem = (item: CatalogItem) => catalogShelfIdentity(item).korean;
-
-const INDIAN_LANGUAGES = new Set(['hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'ur']);
-const isIndianItem = (item: CatalogItem) => {
-  if (catalogShelfIdentity(item).korean) return false;
-  const countryCodes = (item.countryCodes || []).map((value) => String(value).toUpperCase());
-  const language = String(item.originalLanguage || '').toLowerCase();
-  const primaryCountry = countryCodes[0] || '';
-  if (primaryCountry) return primaryCountry === 'IN';
-  return INDIAN_LANGUAGES.has(language);
-};
-
-const isAnimeItem = (item: CatalogItem) => catalogShelfIdentity(item).animation === 'anime';
-const isAnimatedItem = (item: CatalogItem) => {
-  const state = catalogShelfIdentity(item).animation;
-  return state === 'anime' || state === 'animation';
-};
-const isAnimationItem = (item: CatalogItem) => catalogShelfIdentity(item).animation === 'animation';
-const isUnresolvedAnimatedSeries = (item: CatalogItem) =>
-  item.type === 'series' && catalogShelfIdentity(item).animation === 'pending';
-
 const mediaKindLabel = (item: CatalogItem) => {
   if (isQuranItem(item)) return 'مجموعه قرآنی';
   if (isReligiousItem(item)) {
@@ -1274,153 +1222,6 @@ const loadedContentRevision = (loaded: LoadedContent) => [
   String((loaded.imdbTop100?.series || []).length),
 ].join('|');
 
-const catalogTitleText = (item: CatalogItem) => normalizeComparableText([
-  item.nameFa,
-  item.name,
-].join(' '));
-
-const catalogGenreText = (item: CatalogItem) => normalizeComparableText([
-  ...(item.genres || []),
-].join(' '));
-
-const catalogMetadataText = (item: CatalogItem) => normalizeComparableText([
-  item.contentKind || '',
-  ...(item.categoryKeys || []),
-  ...(item.categoryLabels || []),
-].join(' '));
-
-const paddedTerms = new Map<string, string>();
-const paddedTerm = (term: string) => {
-  let text = paddedTerms.get(term);
-  if (!text) {
-    text = ' ' + normalizeComparableText(term) + ' ';
-    paddedTerms.set(term, text);
-  }
-  return text;
-};
-const hasStandaloneTerm = (text: string, terms: string[]) => {
-  const padded = ` ${normalizeComparableText(text)} `;
-  return terms.some((term) => padded.includes(paddedTerm(term)));
-};
-
-const isReligiousItem = (item: CatalogItem) => {
-  const title = catalogTitleText(item);
-  const genres = catalogGenreText(item);
-  const metadata = catalogMetadataText(item);
-  const explicitKind = ['religious-program', 'quran-program', 'religious-movie', 'religious-series'].includes(String(item.contentKind || ''));
-  const strongTitle = hasStandaloneTerm(title, [
-    'قرآن', 'قرآنی', 'ترتیل', 'تلاوت', 'ادعیه', 'دعا', 'دعای', 'مذهبی',
-    'مداحی', 'نوحه', 'زیارت', 'عاشورا', 'کربلا', 'پیامبر', 'نبی', 'امام',
-    'quran', 'recitation', 'religious',
-  ]);
-  const strongGenre = hasStandaloneTerm(genres, ['مذهبی', 'religious']);
-  const explicitCategory = Boolean(
-    hasCategory(item, 'quran') ||
-    (hasCategory(item, 'religious') && (strongTitle || strongGenre)),
-  );
-  return explicitKind || explicitCategory || strongTitle || strongGenre ||
-    hasStandaloneTerm(metadata, ['quran-program', 'religious-program']);
-};
-
-const isQuranItem = (item: CatalogItem) => {
-  const text = `${catalogTitleText(item)} ${catalogGenreText(item)} ${catalogMetadataText(item)}`;
-  return hasCategory(item, 'quran') || hasStandaloneTerm(text, [
-    'قرآن', 'قرآنی', 'ترتیل', 'تلاوت', 'quran', 'recitation',
-  ]);
-};
-
-const isKidsItem = (item: CatalogItem) => {
-  if (isAnimatedItem(item)) return false;
-  const title = catalogTitleText(item);
-  const metadata = catalogMetadataText(item);
-  const explicitKind = Number(item.tmdbValidationVersion || 0) >= 7 && item.contentKind === 'children-program';
-  const programTitle = hasStandaloneTerm(title, [
-    'برنامه کودک', 'برنامه کودکان', 'برنامه کودکانه', 'ترانه کودک', 'ترانه های کودک',
-    'ترانه کودکانه', 'سرود کودک', 'قصه کودک', 'خاله نسرین', 'aunt nasrin',
-    'songs for kids', 'children s songs', 'childrens songs', 'nursery rhyme', 'nursery rhymes',
-    'kids show', 'children s program', 'childrens program', 'preschool show',
-  ]);
-  // A narrative film merely containing "children/kids" in its title or Family
-  // genre is still a film; the Kids shelf is only for actual child programs.
-  return Boolean(explicitKind || programTitle || (hasCategory(item, 'kids') && hasStandaloneTerm(metadata, ['children-program'])));
-};
-
-const isProgramItem = (item: CatalogItem) => {
-  // Animation/anime is never a talk show, reality program or competition.
-  // This also protects the UI from stale server categoryKeys such as programs.
-  if (isAnimatedItem(item)) return false;
-  const title = catalogTitleText(item);
-  const genres = catalogGenreText(item);
-  const metadata = catalogMetadataText(item);
-  const trustedKind = Number(item.tmdbValidationVersion || 0) >= 7;
-  const explicitKind = Boolean(
-    item.isTalkShow ||
-    (trustedKind && (
-      item.contentKind === 'talk-show' ||
-      item.contentKind === 'reality-competition' ||
-      item.contentKind === 'program' ||
-      item.contentKind === 'children-program'
-    )),
-  );
-  const explicitProgram = hasStandaloneTerm(`${title} ${genres}`, [
-    'تاک شو', 'تاک‌شو', 'رئالیتی شو', 'رئالیتی‌شو', 'مسابقه تلویزیونی', 'مسابقه مافیا',
-    'talk show', 'reality show', 'reality tv', 'game show', 'talent show', 'competition show',
-  ]);
-  const explicitCategory = Boolean(
-    (hasCategory(item, 'talk-shows') || hasCategory(item, 'programs') || hasCategory(item, 'reality')) &&
-    hasStandaloneTerm(metadata, ['talk-show', 'reality-competition', 'programs', 'reality']),
-  );
-  return explicitKind || explicitProgram || explicitCategory;
-};
-
-const reviewedGeneralDocs = new Set(['e2591a20-ac76-11ed-8ece-ed01c158460c', 'fa868d70-d7c4-11ef-b79a-418e40569a9b', '5a6fdd80-cdb1-11ef-bbda-676e6c164e3e', '6b9d4f20-f9fd-11f0-a855-33a208b8c793']);
-const isDocumentaryItem = (item: CatalogItem) => {
-  if (reviewedGeneralDocs.has(item.id)) return true;
-  const title = catalogTitleText(item);
-  const genres = catalogGenreText(item);
-  const knownDocumentary = hasStandaloneTerm(title, ['از بی', 'از به', 'az be']);
-  const explicitDocumentary = Boolean(
-    item.isDocumentary === true ||
-    item.contentKind === 'documentary' ||
-    hasCategory(item, 'documentaries')
-  );
-  const narrative = hasStandaloneTerm(genres, [
-    'درام', 'ترسناک', 'وحشت', 'هیجان انگیز', 'اکشن', 'کمدی', 'عاشقانه', 'خانوادگی',
-    'جنایی', 'ماجراجویی', 'علمی تخیلی', 'فانتزی',
-    'drama', 'horror', 'thriller', 'action', 'comedy', 'romance', 'family', 'crime',
-    'adventure', 'science fiction', 'sci-fi', 'fantasy',
-  ]);
-  const trustedNarrative = Number(item.tmdbValidationVersion || 0) >= 7 && narrative;
-  if (trustedNarrative) return false;
-  if (knownDocumentary || explicitDocumentary) return true;
-  if (narrative) return false;
-  return item.genres.some((genre) => /مستند|documentary/i.test(genre));
-};
-
-const isWildlifeDocumentaryItem = (item: CatalogItem) => {
-  if (reviewedGeneralDocs.has(item.id)) return false;
-  if (!isDocumentaryItem(item)) return false;
-  if (item.isWildlife === true && Number(item.tmdbValidationVersion || 0) >= 7) return true;
-  const text = `${catalogTitleText(item)} ${catalogGenreText(item)} ${String(item.overview || '')}`;
-  const strong = hasStandaloneTerm(text, [
-    'حیات وحش', 'جانوران وحشی', 'حیوانات وحشی', 'دنیای حیوانات', 'دنیای جانوران',
-    'حیات جانوری', 'زیستگاه حیوانات', 'wildlife', 'wild animals', 'animal kingdom',
-    'natural history', 'nature documentary', 'marine life', 'ocean life', 'planet earth', 'our planet',
-    'leopard', 'leopards', 'cheetah', 'cheetahs', 'lion', 'lions', 'tiger', 'tigers',
-    'wolf', 'wolves', 'bear', 'bears', 'shark', 'sharks', 'whale', 'whales', 'dolphin', 'dolphins',
-    'elephant', 'elephants', 'gorilla', 'gorillas', 'penguin', 'penguins',
-    'bumblebee', 'bumblebees', 'squirrel', 'squirrels', 'rodent', 'rodents',
-    'snake', 'snakes', 'crocodile', 'crocodiles', 'alligator', 'alligators',
-    'پلنگ', 'یوزپلنگ', 'شیرها', 'ببرها', 'گرگ ها', 'خرس ها', 'کوسه', 'نهنگ', 'دلفین', 'فیل ها', 'گوریل', 'پنگوئن',
-    'زنبور', 'زنبورها', 'سنجاب', 'سنجاب ها', 'سنجاب‌ها', 'سمور', 'سمورها', 'موش صحرایی', 'جوندگان',
-    'مار', 'مارها', 'تمساح', 'تمساح‌ها', 'کروکودیل', 'کروکودیل‌ها',
-  ]);
-  if (strong) return true;
-  const habitat = hasStandaloneTerm(text, ['طبیعت', 'جنگل', 'اقیانوس', 'دریا', 'ساوانا', 'زیست بوم', 'nature', 'forest', 'ocean', 'sea', 'savanna', 'ecosystem', 'habitat']);
-  const animals = hasStandaloneTerm(text, ['حیوان', 'حیوانات', 'جانور', 'جانوران', 'گونه', 'شکارچی', 'animal', 'animals', 'species', 'predator', 'fauna']);
-  return habitat && animals;
-};
-
 const meaningfulUpdateLabel = (item: CatalogItem) => {
   const label = String(item.updateLabel || '').trim();
   if (!label) return '';
@@ -1461,7 +1262,8 @@ const filterTitle = (filter: SearchFilter) => {
 };
 
 const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
-  if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
+  if (VERIFIED_SHELF_FILTERS.has(filter)) { return strictShelfMatch(item, filter); }
+  if (filter === 'indian-series') return false;
   if (item.type === 'movie' && catalogShelfIdentity(item).animation === 'pending' && filter.endsWith('-movies') && !filter.startsWith('animation-') && !filter.startsWith('anime-')) return false;
   if (isUnresolvedAnimatedSeries(item) &&
     ['iranian-series', 'foreign-series', 'korean-series'].includes(filter)) return false;
@@ -1483,18 +1285,6 @@ const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
     case 'subtitled':
       return !isIranianItem(item) && itemLanguages(item).includes('subtitled');
     case 'updated': return isUpdatedEpisodicItem(item);
-    case 'iranian-movies': return item.type === 'movie' && isIranianItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item);
-    case 'foreign-movies': return item.type === 'movie' && !isIranianItem(item) && !isKoreanItem(item) && !isIndianItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item) && !isProgramItem(item) && !isKidsItem(item);
-    case 'iranian-series': return item.type === 'series' && isIranianItem(item) && !isAnimatedItem(item) && !isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item) && !isDocumentaryItem(item);
-    case 'foreign-series': return item.type === 'series' && !isIranianItem(item) && !isKoreanItem(item) && !isAnimatedItem(item) && !isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item) && !isDocumentaryItem(item);
-    case 'korean-movies': return item.type === 'movie' && isKoreanItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item);
-    case 'korean-series': return item.type === 'series' && isKoreanItem(item) && !isAnimatedItem(item) && !isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item) && !isDocumentaryItem(item);
-    case 'indian-movies': return item.type === 'movie' && isIndianItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item) && !isProgramItem(item) && !isKidsItem(item);
-    case 'indian-series': return false;
-    case 'anime-movies': return item.type === 'movie' && isAnimeItem(item);
-    case 'anime-series': return item.type === 'series' && isAnimeItem(item);
-    case 'animation-movies': return item.type === 'movie' && isAnimationItem(item);
-    case 'animation-series': return item.type === 'series' && isAnimationItem(item);
     case 'programs': return isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item);
     case 'kids': return isKidsItem(item);
     case 'religious': return isReligiousItem(item);
@@ -1536,24 +1326,11 @@ const VERIFIED_SHELF_FILTERS = new Set<SearchFilter>([
   'korean-movies', 'korean-series', 'indian-movies',
   'anime-movies', 'anime-series', 'animation-movies', 'animation-series',
 ]);
-const strictShelfMatchCache = new WeakMap<CatalogItem, Map<SearchFilter, boolean>>();
-const strictShelfMatch = (item: CatalogItem, filter: SearchFilter) => {
-  if (item.type !== (filter.endsWith('-series') ? 'series' : 'movie')) return false;
-  const identity = catalogShelfIdentity(item);
-  if (filter.startsWith('anime-')) return identity.animation === 'anime';
-  if (filter.startsWith('animation-')) return identity.animation === 'animation';
-  if (identity.animation === 'anime' || identity.animation === 'animation' ||
-    identity.animation === 'pending') return false;
-  if (identity.korean !== filter.startsWith('korean-')) return false;
-  if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
-  let cache = strictShelfMatchCache.get(item);
-  if (!cache) { cache = new Map(); strictShelfMatchCache.set(item, cache); }
-  const found = cache.get(filter);
-  if (found !== undefined) return found;
-  const matched = matchesCatalogFilter(item, filter);
-  cache.set(filter, matched);
-  return matched;
-};
+// Generated from the same shelf rules as the live fallback. The path
+// contains the detail digest, so changed records cannot inherit a stale shelf.
+const preparedShelves = require('./src/browse-index.generated.json') as unknown as Record<string,BrowseRecord>;
+const strictShelfMatch = (item: CatalogItem, filter: SearchFilter) =>
+  browseRecord(item, preparedShelves).shelf === filter;
 
 const fastCatalogFilterMatch = (item: CatalogItem, filter: SearchFilter) => {
   if (VERIFIED_SHELF_FILTERS.has(filter)) return strictShelfMatch(item, filter);
@@ -1598,14 +1375,24 @@ const catalogItemsForFilter = async (catalog: CatalogItem[], filter: SearchFilte
   // every "مشاهده همه" tap. Only the episode-update feed has its own timestamp.
   const filtered: CatalogItem[] = [];
   let sliceStarted = Date.now();
-  let shown = !onPreview || filter === 'latest' || filter === 'updated';
+  const ranked = filter === 'latest' || filter === 'updated';
+  let shown = !onPreview || ranked;
+  let published = 0;
+  let scanned = 0;
   for (const item of catalog) {
     if (isCancelled()) return null;
     if (fastCatalogFilterMatch(item, filter)) filtered.push(item);
-    if (Date.now() - sliceStarted >= 3) {
+    if (++scanned % 32 === 0 && Date.now() - sliceStarted >= 5) {
       if (!shown && filtered.length) {
         shown = true;
         onPreview?.(filtered.slice(0, 20));
+        published = Math.min(20, filtered.length);
+      }
+      // Never strand a scrolling user at the Home preview while scanning
+      // new or uncached metadata. Only publish growing, ordered prefixes.
+      if (onPreview && !ranked && filtered.length >= Math.max(40, published * 2)) {
+        onPreview(filtered.slice());
+        published = filtered.length;
       }
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
       sliceStarted = Date.now();
@@ -3591,24 +3378,6 @@ const HOME_CATALOG_ROWS: Array<Omit<HomeCatalogRow, 'items'>> = [
   { filter: 'short-films', title: 'فیلم کوتاه' },
 ];
 
-const summaryMatchesHomeFilter = (item: CatalogItem, filter: SearchFilter) => {
-  if (VERIFIED_SHELF_FILTERS.has(filter)) return strictShelfMatch(item, filter);
-  if (filter === 'latest') return isLatestMovieItem(item);
-  if (filter === 'updated') {
-    return isUpdatedEpisodicItem(item);
-  }
-  if (filter === 'mobile-operator') return false;
-
-  // The Content job writes categoryKeys once on the server. Reading those keys
-  // is intentionally O(1) compared with re-running country/genre/title
-  // classification for every Home row on every phone.
-  const keys = item.categoryKeys || [];
-  if (keys.length) return keys.includes(filter);
-
-  // Tiny bundled fallback from older APKs may not have categoryKeys yet.
-  return matchesCatalogFilter(item, filter);
-};
-
 const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
   const buckets = new Map<SearchFilter, CatalogItem[]>();
   for (const row of HOME_CATALOG_ROWS) buckets.set(row.filter, []);
@@ -3627,23 +3396,37 @@ const buildHomeCatalogRows = (catalog: CatalogItem[]): HomeCatalogRow[] => {
     list.splice(low, 0, { item, timestamp });
     if (list.length > RECENT_FEED_LIMIT) list.pop();
   };
-  const categoryRows = HOME_CATALOG_ROWS.filter(row => row.filter !== 'latest' && row.filter !== 'updated');
+  const secondary: SearchFilter[] = ['kids','programs','religious','documentaries','short-films','wildlife'];
+  for (const key of ['movie','series','dubbed','subtitled','wildlife'] as SearchFilter[]) buckets.set(key, []);
   // Never sort thousands of archive rows or recompute their dates inside a comparator.
   for (const item of catalog) {
     if (isLatestMovieItem(item)) keepRecent(latest, item);
     if (isUpdatedEpisodicItem(item)) keepRecent(updated, item);
-    for (const row of categoryRows) {
-      const bucket = buckets.get(row.filter)!;
-      if (bucket.length < HOME_SHELF_LIMIT && summaryMatchesHomeFilter(item, row.filter)) bucket.push(item);
+    const info = browseRecord(item, preparedShelves);
+    if (info.shelf) buckets.get(info.shelf as SearchFilter)?.push(item);
+    if (info.general) buckets.get(item.type)!.push(item);
+    if (!info.iranian) {
+      for (const language of itemLanguages(item)) buckets.get(language)?.push(item);
+    }
+    const keys = item.categoryKeys;
+    if (keys?.length) {
+      for (const key of keys) {
+        const filter = key as SearchFilter;
+        if (!secondary.includes(filter) || (reviewedGeneralDocs.has(item.id) && (key === 'wildlife' || key === 'documentaries'))) continue;
+        const bucket = buckets.get(filter)!;
+        if (bucket[bucket.length - 1] !== item) bucket.push(item);
+      }
+      if (reviewedGeneralDocs.has(item.id)) buckets.get('documentaries')!.push(item);
+    } else {
+      for (const key of secondary) if (fastCatalogFilterMatch(item, key)) buckets.get(key)!.push(item);
     }
   }
   buckets.set('latest', latest.map(entry => entry.item));
   buckets.set('updated', updated.map(entry => entry.item));
-  // The full recent lists are already ready when the user presses View all.
+  // Cache full ordered references, slicing only the Home rails below.
   let cache = catalogFilterCache.get(catalog);
   if (!cache) { cache = new Map(); catalogFilterCache.set(catalog, cache); }
-  cache.set('latest', buckets.get('latest')!);
-  cache.set('updated', buckets.get('updated')!);
+  for (const [filter, complete] of buckets) cache.set(filter, complete);
   // Repetition across different shelves is intentional; operator variants remain distinct.
   return HOME_CATALOG_ROWS.map(row => ({ ...row, items: (buckets.get(row.filter) || []).slice(0, HOME_SHELF_LIMIT) }));
 };
@@ -4192,9 +3975,10 @@ function CatalogListScreen({
   const cachedItems = catalogFilterCache.get(catalog)?.get(initialFilter);
   const matchingItems = cachedItems || (filteredState?.catalog === catalog && filteredState.filter === initialFilter ? filteredState.items : null);
   const firstFrameItems = useMemo(() => {
+    if (cachedItems) return [];
     const preview = homeShelfPreviews.get(catalog)?.get(initialFilter) || [];
     return preview.filter(item => fastCatalogFilterMatch(item, initialFilter));
-  }, [catalog, initialFilter]);
+  }, [catalog, initialFilter, cachedItems]);
   const baseItems = useMemo(() => matchingItems
     ? (initialFilter === 'latest' || initialFilter === 'updated') ? matchingItems.slice(0, RECENT_FEED_LIMIT) : matchingItems
     : firstFrameItems, [matchingItems, initialFilter, firstFrameItems]);
@@ -4202,8 +3986,8 @@ function CatalogListScreen({
     if (cachedItems) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
-      const preview = firstFrameItems.length ? undefined : (items: CatalogItem[]) => {
-        if (!cancelled) setFilteredState({ catalog, filter: initialFilter, items });
+      const preview = (items: CatalogItem[]) => {
+        if (!cancelled && items.length > firstFrameItems.length) setFilteredState({ catalog, filter: initialFilter, items });
       };
       void catalogItemsForFilter(catalog, initialFilter, () => cancelled, preview).then((items) => {
         if (!cancelled && items) setFilteredState({ catalog, filter: initialFilter, items });
@@ -4265,7 +4049,7 @@ function CatalogListScreen({
         {query ? <Pressable onPress={() => setQuery('')} hitSlop={8}><Ionicons name="close-circle" color={COLORS.muted} size={18} /></Pressable> : null}
       </View>
       <View style={styles.catalogGridToolbar}>
-        <Text style={styles.resultCountInline}>{matchingItems ? `${toPersianDigits(results.length)} نتیجه` : 'در حال تکمیل فهرست…'}</Text>
+        <Text style={styles.resultCountInline}>{cachedItems ? `${toPersianDigits(results.length)} نتیجه` : 'در حال تکمیل فهرست…'}</Text>
         <View style={styles.gridDensityToggle}>
           {([2, 4] as const).map((count) => (
             <Pressable
@@ -4299,7 +4083,7 @@ function CatalogListScreen({
       extraData={cardWidth}
       keyExtractor={(block) => block[0].type + ':' + block[0].id}
       ListHeaderComponent={header}
-      ListEmptyComponent={!matchingItems ? (
+      ListEmptyComponent={!cachedItems ? (
         <View style={styles.searchEmptyState}><ActivityIndicator color={COLORS.gold} /></View>
       ) : (
         <View style={styles.searchEmptyState}>
@@ -4317,10 +4101,10 @@ function CatalogListScreen({
           ))}
         </View>
       )}
-      initialNumToRender={2}
+      initialNumToRender={columnCount === 4 ? 5 : 3}
       maxToRenderPerBatch={2}
-      windowSize={3}
-      updateCellsBatchingPeriod={48}
+      windowSize={5}
+      updateCellsBatchingPeriod={24}
       removeClippedSubviews={false}
       showsVerticalScrollIndicator={false}
       scrollEventThrottle={96}

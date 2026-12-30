@@ -157,3 +157,260 @@ export function remapVisiblePeopleWorks(original: CatalogItem[], visible: Catalo
   }
   return result;
 }
+
+export const normalizeComparableText = (value?: string) =>
+  String(value || '')
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[يى]/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[^a-z0-9؀-ۿ]+/g, ' ')
+    .trim();
+
+export const hasCategory = (item: CatalogItem, key: string) =>
+  Boolean(item.categoryKeys?.includes(key));
+
+export const isIranianItem = (item: CatalogItem) => {
+  if (catalogShelfIdentity(item).korean) return false;
+  const titleText = normalizeComparableText(`${item.nameFa || ''} ${item.name || ''}`);
+  if (
+    String(item.id || '') === '2fa8a430-d3de-11f1-b3f6-d5747067b29a' ||
+    titleText.includes('the westies') ||
+    titleText.includes('وستی ها') ||
+    titleText.includes('وستی‌ها')
+  ) return false;
+  const language = String(item.originalLanguage || '').toLowerCase();
+  const countryCodes = (item.countryCodes || []).map((value) => String(value).toUpperCase());
+  const primaryCountry = countryCodes[0] || '';
+  // Explicit production-country metadata is stronger than stale language/ir
+  // flags. Language is only a fallback when no country was supplied at all.
+  if (primaryCountry) return primaryCountry === 'IR';
+  if (language) return language === 'fa';
+  return Boolean(item.ir);
+};
+
+const isKoreanItem = (item: CatalogItem) => catalogShelfIdentity(item).korean;
+
+const INDIAN_LANGUAGES = new Set(['hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'pa', 'gu', 'ur']);
+const isIndianItem = (item: CatalogItem) => {
+  if (catalogShelfIdentity(item).korean) return false;
+  const countryCodes = (item.countryCodes || []).map((value) => String(value).toUpperCase());
+  const language = String(item.originalLanguage || '').toLowerCase();
+  const primaryCountry = countryCodes[0] || '';
+  if (primaryCountry) return primaryCountry === 'IN';
+  return INDIAN_LANGUAGES.has(language);
+};
+
+export const isAnimeItem = (item: CatalogItem) => catalogShelfIdentity(item).animation === 'anime';
+export const isAnimatedItem = (item: CatalogItem) => {
+  const state = catalogShelfIdentity(item).animation;
+  return state === 'anime' || state === 'animation';
+};
+export const isAnimationItem = (item: CatalogItem) => catalogShelfIdentity(item).animation === 'animation';
+export const isUnresolvedAnimatedSeries = (item: CatalogItem) =>
+  item.type === 'series' && catalogShelfIdentity(item).animation === 'pending';
+
+const catalogTitleText = (item: CatalogItem) => normalizeComparableText([
+  item.nameFa,
+  item.name,
+].join(' '));
+
+const catalogGenreText = (item: CatalogItem) => normalizeComparableText([
+  ...(item.genres || []),
+].join(' '));
+
+const catalogMetadataText = (item: CatalogItem) => normalizeComparableText([
+  item.contentKind || '',
+  ...(item.categoryKeys || []),
+  ...(item.categoryLabels || []),
+].join(' '));
+
+const paddedTerms = new Map<string, string>();
+const paddedTerm = (term: string) => {
+  let text = paddedTerms.get(term);
+  if (!text) {
+    text = ' ' + normalizeComparableText(term) + ' ';
+    paddedTerms.set(term, text);
+  }
+  return text;
+};
+const hasStandaloneTerm = (text: string, terms: string[]) => {
+  const padded = ` ${normalizeComparableText(text)} `;
+  return terms.some((term) => padded.includes(paddedTerm(term)));
+};
+
+export const isReligiousItem = (item: CatalogItem) => {
+  const title = catalogTitleText(item);
+  const genres = catalogGenreText(item);
+  const metadata = catalogMetadataText(item);
+  const explicitKind = ['religious-program', 'quran-program', 'religious-movie', 'religious-series'].includes(String(item.contentKind || ''));
+  const strongTitle = hasStandaloneTerm(title, [
+    'قرآن', 'قرآنی', 'ترتیل', 'تلاوت', 'ادعیه', 'دعا', 'دعای', 'مذهبی',
+    'مداحی', 'نوحه', 'زیارت', 'عاشورا', 'کربلا', 'پیامبر', 'نبی', 'امام',
+    'quran', 'recitation', 'religious',
+  ]);
+  const strongGenre = hasStandaloneTerm(genres, ['مذهبی', 'religious']);
+  const explicitCategory = Boolean(
+    hasCategory(item, 'quran') ||
+    (hasCategory(item, 'religious') && (strongTitle || strongGenre)),
+  );
+  return explicitKind || explicitCategory || strongTitle || strongGenre ||
+    hasStandaloneTerm(metadata, ['quran-program', 'religious-program']);
+};
+
+export const isQuranItem = (item: CatalogItem) => {
+  const text = `${catalogTitleText(item)} ${catalogGenreText(item)} ${catalogMetadataText(item)}`;
+  return hasCategory(item, 'quran') || hasStandaloneTerm(text, [
+    'قرآن', 'قرآنی', 'ترتیل', 'تلاوت', 'quran', 'recitation',
+  ]);
+};
+
+export const isKidsItem = (item: CatalogItem) => {
+  if (isAnimatedItem(item)) return false;
+  const title = catalogTitleText(item);
+  const metadata = catalogMetadataText(item);
+  const explicitKind = Number(item.tmdbValidationVersion || 0) >= 7 && item.contentKind === 'children-program';
+  const programTitle = hasStandaloneTerm(title, [
+    'برنامه کودک', 'برنامه کودکان', 'برنامه کودکانه', 'ترانه کودک', 'ترانه های کودک',
+    'ترانه کودکانه', 'سرود کودک', 'قصه کودک', 'خاله نسرین', 'aunt nasrin',
+    'songs for kids', 'children s songs', 'childrens songs', 'nursery rhyme', 'nursery rhymes',
+    'kids show', 'children s program', 'childrens program', 'preschool show',
+  ]);
+  // A narrative film merely containing "children/kids" in its title or Family
+  // genre is still a film; the Kids shelf is only for actual child programs.
+  return Boolean(explicitKind || programTitle || (hasCategory(item, 'kids') && hasStandaloneTerm(metadata, ['children-program'])));
+};
+
+export const isProgramItem = (item: CatalogItem) => {
+  // Animation/anime is never a talk show, reality program or competition.
+  // This also protects the UI from stale server categoryKeys such as programs.
+  if (isAnimatedItem(item)) return false;
+  const title = catalogTitleText(item);
+  const genres = catalogGenreText(item);
+  const metadata = catalogMetadataText(item);
+  const trustedKind = Number(item.tmdbValidationVersion || 0) >= 7;
+  const explicitKind = Boolean(
+    item.isTalkShow ||
+    (trustedKind && (
+      item.contentKind === 'talk-show' ||
+      item.contentKind === 'reality-competition' ||
+      item.contentKind === 'program' ||
+      item.contentKind === 'children-program'
+    )),
+  );
+  const explicitProgram = hasStandaloneTerm(`${title} ${genres}`, [
+    'تاک شو', 'تاک‌شو', 'رئالیتی شو', 'رئالیتی‌شو', 'مسابقه تلویزیونی', 'مسابقه مافیا',
+    'talk show', 'reality show', 'reality tv', 'game show', 'talent show', 'competition show',
+  ]);
+  const explicitCategory = Boolean(
+    (hasCategory(item, 'talk-shows') || hasCategory(item, 'programs') || hasCategory(item, 'reality')) &&
+    hasStandaloneTerm(metadata, ['talk-show', 'reality-competition', 'programs', 'reality']),
+  );
+  return explicitKind || explicitProgram || explicitCategory;
+};
+
+export const reviewedGeneralDocs = new Set(['e2591a20-ac76-11ed-8ece-ed01c158460c', 'fa868d70-d7c4-11ef-b79a-418e40569a9b', '5a6fdd80-cdb1-11ef-bbda-676e6c164e3e', '6b9d4f20-f9fd-11f0-a855-33a208b8c793']);
+export const isDocumentaryItem = (item: CatalogItem) => {
+  if (reviewedGeneralDocs.has(item.id)) return true;
+  const title = catalogTitleText(item);
+  const genres = catalogGenreText(item);
+  const knownDocumentary = hasStandaloneTerm(title, ['از بی', 'از به', 'az be']);
+  const explicitDocumentary = Boolean(
+    item.isDocumentary === true ||
+    item.contentKind === 'documentary' ||
+    hasCategory(item, 'documentaries')
+  );
+  const narrative = hasStandaloneTerm(genres, [
+    'درام', 'ترسناک', 'وحشت', 'هیجان انگیز', 'اکشن', 'کمدی', 'عاشقانه', 'خانوادگی',
+    'جنایی', 'ماجراجویی', 'علمی تخیلی', 'فانتزی',
+    'drama', 'horror', 'thriller', 'action', 'comedy', 'romance', 'family', 'crime',
+    'adventure', 'science fiction', 'sci-fi', 'fantasy',
+  ]);
+  const trustedNarrative = Number(item.tmdbValidationVersion || 0) >= 7 && narrative;
+  if (trustedNarrative) return false;
+  if (knownDocumentary || explicitDocumentary) return true;
+  if (narrative) return false;
+  return (item.genres || []).some((genre) => /مستند|documentary/i.test(genre));
+};
+
+export const isWildlifeDocumentaryItem = (item: CatalogItem) => {
+  if (reviewedGeneralDocs.has(item.id)) return false;
+  if (!isDocumentaryItem(item)) return false;
+  if (item.isWildlife === true && Number(item.tmdbValidationVersion || 0) >= 7) return true;
+  const text = `${catalogTitleText(item)} ${catalogGenreText(item)} ${String(item.overview || '')}`;
+  const strong = hasStandaloneTerm(text, [
+    'حیات وحش', 'جانوران وحشی', 'حیوانات وحشی', 'دنیای حیوانات', 'دنیای جانوران',
+    'حیات جانوری', 'زیستگاه حیوانات', 'wildlife', 'wild animals', 'animal kingdom',
+    'natural history', 'nature documentary', 'marine life', 'ocean life', 'planet earth', 'our planet',
+    'leopard', 'leopards', 'cheetah', 'cheetahs', 'lion', 'lions', 'tiger', 'tigers',
+    'wolf', 'wolves', 'bear', 'bears', 'shark', 'sharks', 'whale', 'whales', 'dolphin', 'dolphins',
+    'elephant', 'elephants', 'gorilla', 'gorillas', 'penguin', 'penguins',
+    'bumblebee', 'bumblebees', 'squirrel', 'squirrels', 'rodent', 'rodents',
+    'snake', 'snakes', 'crocodile', 'crocodiles', 'alligator', 'alligators',
+    'پلنگ', 'یوزپلنگ', 'شیرها', 'ببرها', 'گرگ ها', 'خرس ها', 'کوسه', 'نهنگ', 'دلفین', 'فیل ها', 'گوریل', 'پنگوئن',
+    'زنبور', 'زنبورها', 'سنجاب', 'سنجاب ها', 'سنجاب‌ها', 'سمور', 'سمورها', 'موش صحرایی', 'جوندگان',
+    'مار', 'مارها', 'تمساح', 'تمساح‌ها', 'کروکودیل', 'کروکودیل‌ها',
+  ]);
+  if (strong) return true;
+  const habitat = hasStandaloneTerm(text, ['طبیعت', 'جنگل', 'اقیانوس', 'دریا', 'ساوانا', 'زیست بوم', 'nature', 'forest', 'ocean', 'sea', 'savanna', 'ecosystem', 'habitat']);
+  const animals = hasStandaloneTerm(text, ['حیوان', 'حیوانات', 'جانور', 'جانوران', 'گونه', 'شکارچی', 'animal', 'animals', 'species', 'predator', 'fauna']);
+  return habitat && animals;
+};
+
+
+function verifiedMatch(item: CatalogItem, filter: string) {
+  if (item.type !== (filter.endsWith('-series') ? 'series' : 'movie')) return false;
+  const identity = catalogShelfIdentity(item);
+  if (filter.startsWith('anime-')) return identity.animation === 'anime';
+  if (filter.startsWith('animation-')) return identity.animation === 'animation';
+  if (identity.animation === 'anime' || identity.animation === 'animation' ||
+    identity.animation === 'pending') return false;
+  if (identity.korean !== filter.startsWith('korean-')) return false;
+  if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
+  switch (filter) {
+    case 'iranian-movies': return item.type === 'movie' && isIranianItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item);
+    case 'foreign-movies': return item.type === 'movie' && !isIranianItem(item) && !isKoreanItem(item) && !isIndianItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item) && !isProgramItem(item) && !isKidsItem(item);
+    case 'iranian-series': return item.type === 'series' && isIranianItem(item) && !isAnimatedItem(item) && !isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item) && !isDocumentaryItem(item);
+    case 'foreign-series': return item.type === 'series' && !isIranianItem(item) && !isKoreanItem(item) && !isAnimatedItem(item) && !isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item) && !isDocumentaryItem(item);
+    case 'korean-movies': return item.type === 'movie' && isKoreanItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item);
+    case 'korean-series': return item.type === 'series' && isKoreanItem(item) && !isAnimatedItem(item) && !isProgramItem(item) && !isKidsItem(item) && !isReligiousItem(item) && !isDocumentaryItem(item);
+    case 'indian-movies': return item.type === 'movie' && isIndianItem(item) && !isAnimatedItem(item) && !isDocumentaryItem(item) && !isProgramItem(item) && !isKidsItem(item);
+    case 'indian-series': return false;
+    case 'anime-movies': return item.type === 'movie' && isAnimeItem(item);
+    case 'anime-series': return item.type === 'series' && isAnimeItem(item);
+    case 'animation-movies': return item.type === 'movie' && isAnimationItem(item);
+    case 'animation-series': return item.type === 'series' && isAnimationItem(item);
+    default: return false;
+  }
+}
+
+// A narrative title has exactly one primary shelf; additional tags such as
+// language, short film, and collection remain independently searchable.
+const resolvedShelves = new WeakMap<CatalogItem,string>();
+function primaryShelf(item: CatalogItem) {
+  const previous = resolvedShelves.get(item);
+  if (previous !== undefined) return previous;
+  const series = item.type === 'series';
+  const identity = catalogShelfIdentity(item);
+  const family = identity.animation !== 'live' ? identity.animation :
+    identity.korean ? 'korean' : isIranianItem(item) ? 'iranian' :
+    !series && isIndianItem(item) ? 'indian' : 'foreign';
+  const candidate = family + (series ? '-series' : '-movies');
+  const result = verifiedMatch(item,candidate) ? candidate : '';
+  resolvedShelves.set(item,result);
+  return result;
+}
+
+export type BrowseRecord = { shelf: string; general: boolean; iranian: boolean };
+const liveRecords = new WeakMap<CatalogItem,BrowseRecord>();
+export function browseRecord(item:CatalogItem, index:Record<string,BrowseRecord>):BrowseRecord {
+  const saved = item.detailPath ? index[item.detailPath] : undefined;
+  if (saved && typeof saved.shelf === 'string') return saved;
+  const previous = liveRecords.get(item);
+  if (previous) return previous;
+  const general = !isDocumentaryItem(item) && !isProgramItem(item) && !isKidsItem(item) &&
+    (item.type === 'movie' || (!isAnimatedItem(item) && !isReligiousItem(item)));
+  const record = {shelf:primaryShelf(item),general,iranian:isIranianItem(item)};
+  liveRecords.set(item,record);
+  return record;
+}

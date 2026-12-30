@@ -1,1 +1,1 @@
-0.16.63 Android 94 - offline episode index, earlier Home and launcher brand
+0.16.64 Android 95 - indexed full category lists
