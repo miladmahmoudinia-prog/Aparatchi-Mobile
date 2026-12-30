@@ -4,6 +4,7 @@ import reviewedCollectionTitles from './src/reviewedCollectionTitles.json';
 import reviewedCollectionNames from './src/reviewedCollectionNames.json';
 import { canonicalCollectionId, resolveCollectionLabels } from './src/collectionTitles';
 import { uniqueCollectionFilms } from './src/collectionMembers';
+import { reconcileEditions } from './src/editionPolicy';
 import { catalogShelfIdentity, isRegionalClassificationPending, withoutRetiredOperator, remapVisiblePeopleWorks } from './src/catalogShelfPolicy';
 import { markCatalogInteraction, isCatalogInteractionActive, commitCatalogWhenIdle, waitForCatalogIdle } from './src/catalogInteraction';
 import { StatusBar } from 'expo-status-bar';
@@ -247,9 +248,7 @@ const catalogArtworkCandidates = (
   const isTmdbArtwork = /^https?:\/\/image\.tmdb\.org\//i.test(image);
 
   if (isUperaArtwork) {
-    // The origin is unreliable on some Iranian mobile networks. Paint the
-    // small proxy response first and retain the provider URL as fallback.
-    candidates.push(proxied, image);
+    candidates.push(image, proxied);
   } else if (isTmdbArtwork) {
     const tmdbWidth = kind === 'poster' ? 'w342' : 'w780';
     candidates.push(
@@ -1253,7 +1252,7 @@ const visibleLoadedContent = (loaded: LoadedContent): LoadedContent => {
     const visible = withoutRetiredOperator(item);
     return visible ? [visible] : [];
   });
-  return { ...loaded, items, peopleWorks: remapVisiblePeopleWorks(original, items, loaded.peopleWorks) };
+  return { ...loaded, items: reconcileEditions(items), peopleWorks: remapVisiblePeopleWorks(original, items, loaded.peopleWorks) };
 };
 
 // Avoid rebuilding the whole app tree every time the periodic catalog check
@@ -1463,6 +1462,7 @@ const filterTitle = (filter: SearchFilter) => {
 
 const matchesCatalogFilter = (item: CatalogItem, filter: SearchFilter) => {
   if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
+  if (item.type === 'movie' && catalogShelfIdentity(item).animation === 'pending' && filter.endsWith('-movies') && !filter.startsWith('animation-') && !filter.startsWith('anime-')) return false;
   if (isUnresolvedAnimatedSeries(item) &&
     ['iranian-series', 'foreign-series', 'korean-series'].includes(filter)) return false;
 
@@ -1543,7 +1543,7 @@ const strictShelfMatch = (item: CatalogItem, filter: SearchFilter) => {
   if (filter.startsWith('anime-')) return identity.animation === 'anime';
   if (filter.startsWith('animation-')) return identity.animation === 'animation';
   if (identity.animation === 'anime' || identity.animation === 'animation' ||
-    (item.type === 'series' && identity.animation === 'pending')) return false;
+    identity.animation === 'pending') return false;
   if (identity.korean !== filter.startsWith('korean-')) return false;
   if ((filter === 'foreign-series' || filter === 'foreign-movies') && isRegionalClassificationPending(item)) return false;
   let cache = strictShelfMatchCache.get(item);
@@ -1852,8 +1852,10 @@ const useArtworkSources = (input: string[], deferSpeculative = false) => {
     // Keep the slow request alive: a second route can win without repeatedly
     // cancelling image downloads on a slow connection. At most two per image.
     let timer: ReturnType<typeof setTimeout>;
+    let delayed = false;
     const hedge = () => {
-      if (deferSpeculative && isCatalogInteractionActive()) {
+      if (deferSpeculative && isCatalogInteractionActive() && !delayed) {
+        delayed = true;
         timer = setTimeout(hedge, 250);
         return;
       }
@@ -1863,7 +1865,7 @@ const useArtworkSources = (input: string[], deferSpeculative = false) => {
         return { ...next, hedged: true };
       });
     };
-    timer = setTimeout(hedge, 700);
+    timer = setTimeout(hedge, deferSpeculative ? 320 : 500);
     return () => clearTimeout(timer);
   }, [identity, current.winner, current.hedged, candidates.length, deferSpeculative]);
   const spare = sources[1];
@@ -1933,10 +1935,9 @@ const CatalogArtwork = memo(function CatalogArtwork({
   deferSpeculative?: boolean;
 }) {
   const candidates = useMemo(() => {
-    const preferred = catalogArtworkCandidates(fallback, imageKind);
-    const alternate = catalogArtworkCandidates(primary, imageKind);
-    // Race independent artwork before trying multiple sizes of the same file.
-    return [...new Set([...preferred.slice(0, 1), ...alternate.slice(0, 1), ...preferred, ...alternate])];
+    // Try both routes to the exact same artwork before any alternate.
+    return [...new Set([...catalogArtworkCandidates(primary, imageKind),
+      ...catalogArtworkCandidates(fallback, imageKind)])];
   }, [fallback, imageKind, primary]);
   const { sources, finish } = useArtworkSources(candidates, deferSpeculative);
 
@@ -3734,8 +3735,8 @@ const HomeScreen = memo(function HomeScreen({
       ...eagerRows.flatMap((row) => row.items.slice(0, 3)),
     ];
     const urls = [...new Set(firstScreenItems.flatMap((item) => [
-      catalogArtworkCandidates(item.posterFallback || item.poster, 'poster')[0],
-      catalogArtworkCandidates(item.backdropFallback || item.backdrop || item.poster, 'backdrop')[0],
+      catalogArtworkCandidates(item.poster || item.posterFallback, 'poster')[0],
+      catalogArtworkCandidates(item.backdrop || item.backdropFallback || item.poster, 'backdrop')[0],
     ]).filter((url): url is string => Boolean(url && isSafeHttpUrl(url))))].slice(0, 6);
     if (urls.length) void Image.prefetch(urls).catch(() => undefined);
   }, [eagerRows, newest]);
@@ -4222,6 +4223,15 @@ function CatalogListScreen({
     ].join(' ')).includes(deferredQuery));
   }, [baseItems, deferredQuery]);
   const blocks = useMemo(() => catalogGridBlocks(results), [results]);
+  const currentBlocks = useRef(blocks);
+  currentBlocks.current = blocks;
+  const warmNextBlock = useCallback(({viewableItems}: {viewableItems: {index:number|null}[]}) => {
+    if (!viewableItems.length) return;
+    const next = Math.max(...viewableItems.map(v=>v.index ?? -1)) + 1;
+    const urls = (currentBlocks.current[next] || []).map(item =>
+      catalogArtworkCandidates(item.poster || item.posterFallback, 'poster')[0]).filter(Boolean);
+    if (urls.length) void Image.prefetch(urls).catch(()=>undefined);
+  }, []);
   const columnCount = preferredColumns;
   const gridGap = 12;
   const cardWidth = Math.floor((screenWidth - 32 - gridGap * (columnCount - 1)) / columnCount);
@@ -4280,6 +4290,7 @@ function CatalogListScreen({
   return (
     <FlatList
       ref={listRef}
+      onViewableItemsChanged={warmNextBlock}
       contentOffset={initialContentOffset}
       style={styles.screen}
       contentContainerStyle={styles.catalogListContent}
@@ -6073,7 +6084,7 @@ function RelatedTitlesSection({
   useEffect(() => {
     const urls = related
       .slice(0, 5)
-      .map((relatedItem) => catalogArtworkCandidates(relatedItem.posterFallback || relatedItem.poster, 'poster')[0])
+      .map((relatedItem) => catalogArtworkCandidates(relatedItem.poster || relatedItem.posterFallback, 'poster')[0])
       .filter((url): url is string => Boolean(isSafeHttpUrl(url)));
     if (urls.length) void Image.prefetch(urls).catch(() => undefined);
   }, [related]);

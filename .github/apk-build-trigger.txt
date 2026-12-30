@@ -1,1 +1,1 @@
-0.16.61 Android 92 - public endpoint failover verified with fresh and offline fixtures
+0.16.62 Android 93 - provider artwork and edition classification

@@ -985,7 +985,8 @@ const normalizeCatalogItem = (value: unknown): CatalogItem | null => {
     name,
     nameFa,
   );
-  const iranian = asBoolean(item.ir) || countryMetadata.countryCodes.includes('IR') || originalLanguage === 'fa';
+  const iranian = countryMetadata.countryCodes.length ? countryMetadata.countryCodes[0] === 'IR' :
+    originalLanguage ? originalLanguage === 'fa' : asBoolean(item.ir);
   if (iranian && !countryMetadata.countryCodes.includes('IR')) {
     countryMetadata.countryCodes.unshift('IR');
   }
